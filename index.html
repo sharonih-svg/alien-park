@@ -182,7 +182,7 @@
     </div>
     <div class="bottom-controls" style="flex-direction:column;align-items:center;gap:6px;color:#166534;font-weight:600">
       <span>🟢 שחקן 1: חצים ←→ ↑ · רווח לירייה</span>
-      <span>🔵 שחקן 2: A D לתזוזה · W קפיצה · F לירייה</span>
+      <span>🔵 שחקן 2: A D לתזוזה · W קפיצה · F לירייה · S למטה בחללית</span>
     </div>
   </div>
   <div id="gameover-screen" class="screen-overlay" style="display:none">
@@ -201,6 +201,7 @@
     <div class="touch-area-left">
       <button class="touch-btn" id="btn-left">◀</button>
       <button class="touch-btn" id="btn-right">▶</button>
+      <button class="touch-btn" id="btn-down" style="display:none">⬇</button>
     </div>
     <div class="touch-area-right">
       <button class="touch-btn touch-btn-shoot" id="btn-shoot">💥</button>
@@ -227,7 +228,7 @@
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
   canvas.width = GW; canvas.height = GH;
-  
+
   const finalScoreEl = document.getElementById("final-score");
   const startBtn = document.getElementById("start-btn");
   const retryBtn = document.getElementById("retry-btn");
@@ -283,11 +284,17 @@
   let twoPlayer = false, player2 = null, gameOverPending = false;
   let coinsCollected, nextCoinX, nextEnemyX;
   let victoryBonusLeft, victoryFrame, victoryCoinsFx, victoryNewRecord;
+  let ringStartCoins, shipPickup, homingPickups, hasHoming, rockTimer;
+  const RING_COINS = 300;      // coins to collect on the ring before the spaceship lands
+  const SHIP_SCROLL = 3.2;     // level 7: the screen keeps flying forward
+  const SHIP_GUN_X = 14, SHIP_GUN_Y = 13; // where the gun is mounted under the ship
   // Level is reached by coins collected (never goes down when buying in the shop).
   // Coins only appear along the path ahead, so standing still doesn't earn them.
   const LEVEL_COINS = [0, 0, 100, 250, 450, 700]; // index = level number
   const FINAL_BOSS_COINS = 1000;
   const VICTORY_BONUS = 500;
+  const MAX_LIVES = 7;
+  const LIFE_PRICE_START = 60, LIFE_PRICE_STEP = 20; // extra life gets pricier each time
   let highScore = 0;
   let finalBoss, finalBossActive, victoryScreen;
   const FINAL_BOSS_HP = 18;
@@ -300,8 +307,8 @@
   const isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
   function initState() {
-    player = { x: 200, y: GROUND_Y, vy: 0, right: true, ground: true, down: false, downTimer: 0 };
-    player2 = twoPlayer ? { x: 130, y: GROUND_Y, vy: 0, right: true, ground: true, lives: 5, inv: 0, down: false, downTimer: 0 } : null;
+    player = { x: 200, y: GROUND_Y, vy: 0, right: true, ground: true, down: false, downTimer: 0, flash: 0 };
+    player2 = twoPlayer ? { x: 130, y: GROUND_Y, vy: 0, right: true, ground: true, lives: 5, inv: 0, down: false, downTimer: 0, flash: 0 } : null;
     gameOverPending = false;
     lasers = []; enemies = []; coins = []; explosions = [];
     score = 0; frame = 0; spawnTimer = 0; coinTimer = 0; cameraX = 0;
@@ -313,6 +320,7 @@
     hasGrenade = false;
     icePickups = [];
     hasIce = false;
+    ringStartCoins = 0; shipPickup = null; homingPickups = []; hasHoming = false; rockTimer = 0;
     gamePaused = false;
     finalBoss = null;
     finalBossActive = false;
@@ -351,7 +359,7 @@
       tripleShot: { cost: 50, bought: false, label: "ירייה משולשת 🔥", desc: "3 לייזרים בבת אחת" },
       speedBoost: { cost: 30, bought: false, label: "מהירות ⚡", desc: "ריצה מהירה יותר" },
       superJump: { cost: 40, bought: false, label: "סופר קפיצה 🦘", desc: "קפיצה גבוהה יותר" },
-      extraLife: { cost: 25, bought: false, label: "חיים נוספים ❤️", desc: "לב נוסף +1" },
+      extraLife: { cost: LIFE_PRICE_START, bought: false, label: "חיים נוספים ❤️", desc: "לב נוסף +1 · המחיר עולה בכל קנייה" },
     };
     // Weapon system — cycle between collected weapons
     currentWeapon = 0; // index into availableWeapons
@@ -366,7 +374,7 @@
       spawnPlatform(nextPlatX);
       nextPlatX += level === 6 ? 460 + Math.random() * 220 : 180 + Math.random() * 160;
     }
-    keys = {}; 
+    keys = {};
   }
 
   function spawnRingTower(wx) {
@@ -392,6 +400,7 @@
   }
 
   function spawnPlatform(wx) {
+    if (level === 7) return; // open space — no platforms
     if (level === 6) { spawnRingTower(wx); return; }
     const pw = 90 + Math.random() * 40; // width 90-130
     // Tiered heights: most platforms are low (easily reachable from ground),
@@ -419,6 +428,16 @@
   }
 
   function spawnCoinGroup(wx) {
+    if (level === 7) {
+      // coin trails floating in space, in a wave
+      const n = 5 + Math.floor(Math.random() * 3), baseY = 110 + Math.random() * (GH - 280);
+      for (let i = 0; i < n; i++) {
+        const r = Math.random();
+        const t = r < 0.1 ? "gem" : r < 0.3 ? "silver" : "gold";
+        coins.push({ x: wx + i * 36, y: baseY + Math.sin(i * 0.8) * 40, type: t, val: t === "gem" ? 5 : t === "silver" ? 3 : 1 });
+      }
+      return;
+    }
     const n = 3 + Math.floor(Math.random() * 3);
     const arc = Math.random() < 0.5; // arcs invite a jump
     for (let i = 0; i < n; i++) {
@@ -434,6 +453,7 @@
   function continueToRing() {
     victoryScreen = false;
     level = 6;
+    ringStartCoins = coinsCollected; shipPickup = null;
     levelTransition = true; transitionFrame = 0;
     enemies = []; enemyProjectiles = []; meteors = []; buddyAliens = [];
     platforms = platforms.filter(pl => pl.x < cameraX + GW * 0.6); nextPlatX = cameraX + GW * 0.75;
@@ -441,6 +461,30 @@
     nextEnemyX = cameraX + GW + 400;
     // first ice beam shows up right away
     icePickups.push({ x: cameraX + GW * 0.7, y: GROUND_Y - 60 });
+  }
+
+  // ===== LEVEL 7: Davidi jumps into a spaceship =====
+  function boardShip() {
+    shipPickup = null;
+    level = 7;
+    levelTransition = true; transitionFrame = 0;
+    enemies = []; enemyProjectiles = []; meteors = []; buddyAliens = []; platforms = []; coins = [];
+    nextCoinX = cameraX + GW + 200; nextEnemyX = cameraX + GW + 500; rockTimer = 0;
+    [player, player2].forEach((pl, i) => { if (pl) { pl.y = GH / 2 - 40 + i * 90; pl.vy = 0; pl.right = true; pl.ground = false; } });
+    invincibleTimer = 150;
+    if (!hasHoming) homingPickups.push({ x: cameraX + GW * 0.9, y: GH / 2 - 40 });
+  }
+  function spawnRock(x) {
+    const big = Math.random() < 0.35;
+    enemies.push({ x, y: 90 + Math.random() * (GH - 230), speed: -(0.6 + Math.random() * 1.2), vy: (Math.random() - 0.5) * 0.6,
+      rock: true, size: big ? 30 : 18, hp: big ? 2 : 1, rot: 0, spin: (Math.random() - 0.5) * 0.06, ci: 0, v: 0 });
+  }
+  function spawnSpaceFoe(x) {
+    if (Math.random() < 0.65) {
+      const by = 100 + Math.random() * (GH - 250);
+      enemies.push({ x, y: by, baseY: by, phase: Math.random() * 6, speed: -(1.2 + Math.random() * 0.9), ufo: true,
+        shootTimer: Math.floor(Math.random() * 100), ci: 0, v: 0 });
+    } else spawnRock(x);
   }
 
   function fitCanvas() {
@@ -480,6 +524,7 @@
     const keepRocket = hasRocket;
     const keepGrenade = hasGrenade;
     const keepIce = hasIce;
+    const keepHoming = hasHoming, keepRing = ringStartCoins;
     const keepShop = JSON.parse(JSON.stringify(shopItems));
     const keepDist = maxDistance;
     const keepCoins = coinsCollected;
@@ -492,12 +537,13 @@
     hasRocket = keepRocket;
     hasGrenade = keepGrenade;
     hasIce = keepIce;
+    hasHoming = keepHoming; ringStartCoins = keepRing;
     shopItems = keepShop;
     maxDistance = keepDist;
     coinsCollected = keepCoins;
     hitFlashTimer = 0;
     invincibleTimer = 0;
-    
+
   }
 
   function rebuildWeaponList() {
@@ -507,6 +553,7 @@
     if (hasRocket) availableWeapons.push("rocket");
     if (hasGrenade) availableWeapons.push("grenade");
     if (hasIce) availableWeapons.push("ice");
+    if (hasHoming) availableWeapons.push("homing");
     if (currentWeapon >= availableWeapons.length) currentWeapon = 0;
   }
 
@@ -518,32 +565,46 @@
 
   function getWeaponName() {
     rebuildWeaponList();
-    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח" };
+    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח", homing: "🎯 טיל מונחה" };
     return names[availableWeapons[currentWeapon]] || "לייזר";
+  }
+
+  // Where the gun's barrel ends, relative to the alien's position
+  const GUN_LEN = { laser: 28, dual: 30, triple: 28, rocket: 36, grenade: 30, ice: 34, homing: 32 };
+  const GUN_SCALE = 1.3, GUN_HAND = 12; // gun is drawn at the hand, 12px in front of the body
+  function currentWeaponKey() { rebuildWeaponList(); return availableWeapons[currentWeapon] || "laser"; }
+  function muzzleOf(p) {
+    const dir = p.right ? 1 : -1;
+    if (level === 7) return { x: p.x + SHIP_GUN_X + (GUN_LEN[currentWeaponKey()] || 30) * GUN_SCALE, y: p.y + SHIP_GUN_Y };
+    return { x: p.x + dir * (GUN_HAND + (GUN_LEN[currentWeaponKey()] || 30) * GUN_SCALE), y: p.y - 8 };
   }
 
   function shootLaser(who) {
     const p = who || player;
     const dir = p.right ? 1 : -1;
-    const ox = p.right ? 20 : -20;
-    rebuildWeaponList();
-    const wep = availableWeapons[currentWeapon];
+    const m = muzzleOf(p);
+    p.flash = 6;
+    const wep = currentWeaponKey();
     if (wep === "dual") {
-      lasers.push({ x: p.x + ox, y: p.y - 28, dir, vy: -1.2, powered: true });
-      lasers.push({ x: p.x + ox, y: p.y - 12, dir, vy: 1.2, powered: true });
+      lasers.push({ x: m.x, y: m.y - 5, dir, vy: -1.2, powered: true });
+      lasers.push({ x: m.x, y: m.y + 5, dir, vy: 1.2, powered: true });
     } else if (wep === "triple") {
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: 0, powered: true });
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: -2.2, powered: true });
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: 2.2, powered: true });
+      lasers.push({ x: m.x, y: m.y, dir, vy: 0, powered: true });
+      lasers.push({ x: m.x, y: m.y, dir, vy: -2.2, powered: true });
+      lasers.push({ x: m.x, y: m.y, dir, vy: 2.2, powered: true });
     } else if (wep === "rocket") {
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: 0, rocket: true });
+      lasers.push({ x: m.x, y: m.y, dir, vy: 0, rocket: true });
     } else if (wep === "ice") {
       // Ice beam — passes through every enemy in its path
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: 0, ice: true, hits: [] });
+      lasers.push({ x: m.x, y: m.y, dir, vy: 0, ice: true, hits: [] });
     } else if (wep === "grenade") {
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vx: 8 * dir, vy: -6, grenade: true, grav: 0.15 });
+      if (level === 7) lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -1.5, grenade: true, grav: 0.06, life: 0 });
+      else lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -6, grenade: true, grav: 0.15 });
+    } else if (wep === "homing") {
+      // Homing missile — chases the nearest enemy
+      lasers.push({ x: m.x, y: m.y, dir, vx: 7 * dir, vy: 0, homing: true, life: 150 });
     } else {
-      lasers.push({ x: p.x + ox, y: p.y - 20, dir, vy: 0, powered: false });
+      lasers.push({ x: m.x, y: m.y, dir, vy: 0, powered: false });
     }
     if (buddy && p === player) {
       const box = p.right ? 15 : -15;
@@ -551,9 +612,10 @@
     }
   }
 
+  const ALL_WEAPONS = ["laser", "dual", "triple", "rocket", "grenade", "ice", "homing"];
   // Keyboard
   window.addEventListener("keydown", e => {
-    if (["ArrowLeft","ArrowRight","ArrowUp"," "].includes(e.key)) e.preventDefault();
+    if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)) e.preventDefault();
     keys[e.key] = true; keys[e.code] = true; // e.code works on Hebrew keyboard layout too
     if (e.key === " " && state === "playing" && !gamePaused && !player.down) shootLaser();
     if (e.code === "KeyF" && !e.repeat && player2 && !player2.down && state === "playing" && !gamePaused && !shopOpen) shootLaser(player2);
@@ -561,10 +623,10 @@
       gamePaused = !gamePaused;
       if (!gamePaused) gameLoop();
     }
-    // Number keys 1-4 for weapon selection (Roblox style)
-    if (state === "playing" && e.key >= "1" && e.key <= "6") {
+    // Number keys 1-7 for weapon selection (Roblox style)
+    if (state === "playing" && e.key >= "1" && e.key <= "7") {
       rebuildWeaponList();
-      const allWeapons = ["laser", "dual", "triple", "rocket", "grenade", "ice"];
+      const allWeapons = ALL_WEAPONS;
       const wantedWeapon = allWeapons[parseInt(e.key) - 1];
       const idx = availableWeapons.indexOf(wantedWeapon);
       if (idx >= 0) currentWeapon = idx;
@@ -585,18 +647,36 @@
     }
   }, { passive: false });
 
-  // Scroll wheel to cycle weapons (Minecraft style)
-  window.addEventListener("wheel", e => {
-    if (state !== "playing" || shopOpen) return;
-    e.preventDefault();
-    rebuildWeaponList();
-    if (availableWeapons.length <= 1) return;
-    if (e.deltaY > 0) {
-      currentWeapon = (currentWeapon + 1) % availableWeapons.length;
-    } else {
-      currentWeapon = (currentWeapon - 1 + availableWeapons.length) % availableWeapons.length;
+  // ===== Shop buying (shared by mouse and touch) =====
+  function livesFull() { return lives >= MAX_LIVES && (!player2 || player2.lives >= MAX_LIVES); }
+  function canBuyItem(key, item) {
+    if (item.bought || score < item.cost) return false;
+    if (key === "extraLife" && livesFull()) return false;
+    return true;
+  }
+  function shopTap(mx, my) {
+    if (mx > GW/2 - 60 && mx < GW/2 + 60 && my > 395 && my < 435) {
+      shopOpen = false; gameLoop(); return;
     }
-  }, { passive: false });
+    const items = Object.entries(shopItems);
+    items.forEach(([key, item], i) => {
+      const iy = 120 + i * 70;
+      if (mx > GW/2 - 202 && mx < GW/2 + 202 && my > iy && my < iy + 58) {
+        if (canBuyItem(key, item)) {
+          score -= item.cost;
+          if (key === "extraLife") {
+            lives = Math.min(lives + 1, MAX_LIVES);
+            if (player2) player2.lives = Math.min(player2.lives + 1, MAX_LIVES);
+            item.cost += LIFE_PRICE_STEP;
+          } else {
+            item.bought = true;
+          }
+          rebuildWeaponList();
+          drawShopOverlay(); // redraw shop immediately
+        }
+      }
+    });
+  }
 
   // Canvas click for shop
   canvas.addEventListener("click", e => {
@@ -605,26 +685,7 @@
     const mx = (e.clientX - rect.left) * scaleX;
     const my = (e.clientY - rect.top) * scaleY;
 
-    if (shopOpen) {
-      if (mx > GW/2 - 60 && mx < GW/2 + 60 && my > 395 && my < 435) {
-        shopOpen = false; gameLoop(); return;
-      }
-      const items = Object.entries(shopItems);
-      items.forEach(([key, item], i) => {
-        const iy = 120 + i * 70;
-        if (mx > GW/2 - 202 && mx < GW/2 + 202 && my > iy && my < iy + 58) {
-          if (score >= item.cost && !item.bought) {
-            score -= item.cost;
-            item.bought = true;
-            
-            if (key === "extraLife") { lives = Math.min(lives + 1, 7); if (player2) player2.lives = Math.min(player2.lives + 1, 7); item.bought = false; }
-            rebuildWeaponList();
-            drawShopOverlay(); // redraw shop immediately
-          }
-        }
-      });
-      return;
-    }
+    if (shopOpen) { shopTap(mx, my); return; }
     // Victory screen — play again button
     if (victoryScreen) {
       if (victoryBonusLeft === 0 && mx > GW/2 - 120 && mx < GW/2 + 120 && my > GH/2 + 85 && my < GH/2 + 135) {
@@ -653,11 +714,11 @@
     if (state === "playing" && !shopOpen) {
       const { slotW, slotH, gap, startX, sy } = hotbarGeom();
       if (my > sy && my < sy + slotH) {
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < ALL_WEAPONS.length; i++) {
           const wx = startX + i * (slotW + gap);
           if (mx > wx && mx < wx + slotW) {
             rebuildWeaponList();
-            const allW = ["laser","dual","triple","rocket","grenade","ice"];
+            const allW = ALL_WEAPONS;
             const idx = availableWeapons.indexOf(allW[i]);
             if (idx >= 0) currentWeapon = idx;
           }
@@ -677,26 +738,7 @@
       }
       return;
     }
-    if (shopOpen) {
-      if (mx > GW/2 - 60 && mx < GW/2 + 60 && my > 395 && my < 435) {
-        shopOpen = false; gameLoop(); return;
-      }
-      const items = Object.entries(shopItems);
-      items.forEach(([key, item], i) => {
-        const iy = 120 + i * 70;
-        if (mx > GW/2 - 202 && mx < GW/2 + 202 && my > iy && my < iy + 58) {
-          if (score >= item.cost && !item.bought) {
-            score -= item.cost;
-            item.bought = true;
-            
-            if (key === "extraLife") { lives = Math.min(lives + 1, 7); if (player2) player2.lives = Math.min(player2.lives + 1, 7); item.bought = false; }
-            rebuildWeaponList();
-            drawShopOverlay();
-          }
-        }
-      });
-      return;
-    }
+    if (shopOpen) { shopTap(mx, my); return; }
     if (inRect(mx, my, hudRects().pause) && state === "playing") {
       gamePaused = !gamePaused;
       if (!gamePaused) gameLoop();
@@ -725,6 +767,8 @@
   setupTouch("btn-left", "ArrowLeft");
   setupTouch("btn-right", "ArrowRight");
   setupTouch("btn-jump", "ArrowUp");
+  setupTouch("btn-down", "ArrowDown");
+  const btnDown = document.getElementById("btn-down");
   setupTouch("btn-shoot", " ", () => { if (state === "playing") shootLaser(); });
 
   // Weapon cycle button (mobile)
@@ -897,12 +941,96 @@
         ctx.fillText("דוידי רץ על הטבעת של שבתאי! 🪐", GW/2, GH/2 + 20);
         ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
         ctx.fillText("כאן הכבידה חלשה — קופצים גבוה!", GW/2, GH/2 + 48);
+      } else if (level === 7) {
+        ctx.fillText("LEVEL 7", GW/2, GH/2 - 20);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 20px 'Fredoka', sans-serif";
+        ctx.fillText("!דוידי טס בחללית 🚀", GW/2, GH/2 + 20);
+        ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
+        ctx.fillText("⬆ ⬇ טסים למעלה ולמטה", GW/2, GH/2 + 48);
       }
     }
   }
 
+  // ===== The gun Davidi holds — changes with the selected weapon =====
+  function drawGun(hx, hy, f, wep, flash) {
+    ctx.save();
+    ctx.translate(hx, hy); ctx.scale(f * GUN_SCALE, GUN_SCALE);
+    ctx.lineJoin = "round";
+    const outline = "#0f172a";
+    if (wep === "rocket") {
+      // Bazooka — long red tube resting on the arm
+      dR(-14, -7, 46, 12, "#b91c1c", 5);
+      dR(-14, -7, 46, 4, "#ef4444", 3);
+      dR(28, -9, 8, 16, "#7f1d1d", 3);
+      dR(-18, -6, 6, 10, "#374151", 2);
+      dR(2, 4, 6, 9, "#374151", 2);
+      dR(4, -13, 10, 6, "#facc15", 2); // sight
+    } else if (wep === "grenade") {
+      // Grenade launcher — fat drum and short wide barrel
+      dR(-4, -5, 26, 10, "#166534", 4);
+      dC(6, 0, 9, "#15803d");
+      dC(6, 0, 5, "#22c55e");
+      dR(20, -6, 10, 12, "#14532d", 3);
+      dR(-2, 4, 6, 9, "#374151", 2);
+    } else if (wep === "ice") {
+      // Ice blaster — silver body with a glowing crystal at the tip
+      dR(-4, -5, 26, 10, "#94a3b8", 4);
+      dR(-4, -5, 26, 4, "#e2e8f0", 3);
+      dR(-2, 4, 6, 9, "#475569", 2);
+      ctx.shadowColor = "#22d3ee"; ctx.shadowBlur = 10;
+      ctx.fillStyle = "#67e8f9";
+      ctx.beginPath(); ctx.moveTo(22, -8); ctx.lineTo(34, 0); ctx.lineTo(22, 8); ctx.lineTo(18, 0); ctx.closePath(); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ecfeff";
+      ctx.beginPath(); ctx.moveTo(22, -4); ctx.lineTo(28, 0); ctx.lineTo(22, 1); ctx.closePath(); ctx.fill();
+    } else if (wep === "homing") {
+      // Homing launcher — red tube with a targeting scope
+      dR(-6, -6, 34, 12, "#be123c", 5);
+      dR(-6, -6, 34, 4, "#fb7185", 3);
+      dR(26, -7, 6, 14, "#881337", 2);
+      dR(-2, 4, 6, 9, "#374151", 2);
+      dR(4, -14, 14, 7, "#1f2937", 3);
+      dC(11, -10.5, 2.2, "#f43f5e");
+    } else if (wep === "dual") {
+      // Double blaster — two purple barrels
+      dR(-4, -6, 22, 12, "#6d28d9", 4);
+      dR(16, -6, 14, 4, "#a78bfa", 2);
+      dR(16, 2, 14, 4, "#a78bfa", 2);
+      dR(-2, 5, 6, 8, "#374151", 2);
+      dC(6, 0, 3, "#fde047");
+    } else if (wep === "triple") {
+      // Triple blaster — orange with three short barrels
+      dR(-4, -6, 22, 12, "#c2410c", 4);
+      dR(16, -7, 12, 3, "#fdba74", 1.5);
+      dR(16, -1.5, 12, 3, "#fdba74", 1.5);
+      dR(16, 4, 12, 3, "#fdba74", 1.5);
+      dR(-2, 5, 6, 8, "#374151", 2);
+      dC(5, 0, 3, "#fde047");
+    } else {
+      // Basic laser pistol — green
+      dR(-4, -5, 22, 10, "#15803d", 4);
+      dR(-4, -5, 22, 4, "#4ade80", 3);
+      dR(16, -3, 12, 6, "#166534", 2);
+      dR(-2, 4, 6, 9, "#374151", 2);
+      dC(28, 0, 2.5, "#39ff14");
+    }
+    ctx.strokeStyle = outline; ctx.globalAlpha = 0.25; ctx.lineWidth = 1;
+    ctx.strokeRect(-4, -6, 22, 12);
+    ctx.globalAlpha = 1;
+    // Muzzle flash right after a shot
+    if (flash > 0) {
+      const L = GUN_LEN[wep] || 30;
+      const col = { laser: "#bfff00", dual: "#ff99cc", triple: "#fdba74", rocket: "#fbbf24", grenade: "#86efac", ice: "#a5f3fc", homing: "#fb7185" }[wep] || "#fde047";
+      const r = 4 + flash * 1.4;
+      dC(L, 0, r, col, 0.85);
+      dC(L, 0, r * 0.5, "#ffffff", 0.9);
+    }
+    ctx.restore();
+  }
+
   // Entity drawing
-  function drawAlien(x,y,right,jump,pal) {
+  function drawAlien(x,y,right,jump,pal,flash) {
     const B = pal ? pal.body : "#4ade80", D = pal ? pal.dark : "#22c55e", O = pal ? pal.line : "#166534";
     const moving = pal ? pal.moving : (keys["ArrowLeft"] || keys["ArrowRight"]);
     const f=right?1:-1, jl=jump?30:34;
@@ -932,7 +1060,6 @@
     } else {
       dE(x-12,y+jl+2,6,3,"#f97316"); dE(x+12,y+jl+2,6,3,"#f97316");
     }
-    dL(x+14*f,y-4,x+24*f,y+(jump?-14:4),B,5);
     dL(x-14*f,y-4,x-22*f,y+(jump?-10:6),B,5);
     dE(x,y,16,20,B,D,2); dE(x,y-26,20,18,B,D,2);
     dL(x-8,y-42,x-12,y-56,D,2); dC(x-12,y-58,4,"#facc15");
@@ -942,6 +1069,14 @@
     dC(x-4*f,y-28,1.5,"white"); dC(x+10*f,y-28,1.5,"white");
     ctx.beginPath(); ctx.moveTo(x-6,y-18); ctx.quadraticCurveTo(x,jump?y-14:y-12,x+6,y-18);
     ctx.strokeStyle=O; ctx.lineWidth=1.5; ctx.stroke();
+    // Front arm holds the gun out straight, in front of the body
+    if (pal && pal.noGun) {
+      dL(x+14*f,y-4,x+24*f,y+(jump?-14:4),B,5);
+    } else {
+      drawGun(x + GUN_HAND * f, y - 8, f, currentWeaponKey(), flash || 0);
+      dL(x+10*f,y-4,x+14*f,y-6,B,5);
+      dC(x + 14 * f, y - 6, 4, B);
+    }
   }
   function drawEnemy(x,y,ci,v) {
     const c=EC[ci];
@@ -1023,10 +1158,10 @@
   function drawWeaponHotbar() {
     rebuildWeaponList();
     const { slotW, slotH, gap, startX, sy } = hotbarGeom();
-    const allWeapons = ["laser", "dual", "triple", "rocket", "grenade", "ice"];
-    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️" };
-    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח" };
-    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2" };
+    const allWeapons = ALL_WEAPONS;
+    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️", homing: "🎯" };
+    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח", homing: "מונחה" };
+    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2", homing: "#e11d48" };
 
     for (let i = 0; i < allWeapons.length; i++) {
       const wx = startX + i * (slotW + gap);
@@ -1095,7 +1230,7 @@
     ctx.restore();
   }
   function hotbarGeom() {
-    const slotW = 58, slotH = 52, gap = 7, n = 6;
+    const slotW = 58, slotH = 52, gap = 7, n = ALL_WEAPONS.length;
     const totalW = n * slotW + (n - 1) * gap;
     return { slotW, slotH, gap, startX: GW / 2 - totalW / 2, sy: GH - slotH - 6 };
   }
@@ -1308,7 +1443,7 @@
   }
 
   function drawLevelIndicator() {
-    const icons = ["🌳","🌙","👾","🚀","🔴","🪐"];
+    const icons = ["🌳","🌙","👾","🚀","🔴","🪐","🛸"];
     const LY = player2 ? 56 : 0;
     hudPanel(12, 68 + LY, 132, 38, 19);
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -1655,6 +1790,160 @@
     for (let i = 0; i < 3; i++) dC(x - dir * (30 + i * 9), y + Math.sin(frame * 0.4 + i) * 4, 2 - i * 0.5, "#a5f3fc", 0.8 - i * 0.2);
   }
 
+  // === LEVEL 7: SPACESHIP FLIGHT ===
+  function drawWarpSky() {
+    const g = ctx.createLinearGradient(0, 0, 0, GH);
+    g.addColorStop(0, "#05010f"); g.addColorStop(0.5, "#120a2e"); g.addColorStop(1, "#1d1045");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, GW, GH);
+    // drifting nebulas
+    [{ o: 200, y: 150, r: 230, c: "168,85,247" }, { o: 650, y: 390, r: 260, c: "59,130,246" }, { o: 1000, y: 230, r: 190, c: "236,72,153" }].forEach(n => {
+      const nx = wrapX(n.o, 0.12);
+      [nx, nx - GW, nx + GW].forEach(x => {
+        if (x < -n.r || x > GW + n.r) return;
+        const ng = ctx.createRadialGradient(x, n.y, 10, x, n.y, n.r);
+        ng.addColorStop(0, `rgba(${n.c},0.16)`); ng.addColorStop(1, `rgba(${n.c},0)`);
+        ctx.fillStyle = ng; ctx.fillRect(x - n.r, n.y - n.r, n.r * 2, n.r * 2);
+      });
+    });
+    // a planet passing far away
+    const px = wrapX(900, 0.05);
+    dC(px, 110, 42, "#0e7490", 0.75);
+    dC(px - 12, 98, 30, "#22d3ee", 0.25);
+    ctx.strokeStyle = "rgba(165,243,252,0.35)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(px, 110, 70, 12, -0.25, 0, Math.PI * 2); ctx.stroke();
+    // stars stream past — feels like flying fast
+    stars.forEach(st => {
+      const sp = 0.5 + st.s * 0.6;
+      const sx = ((st.x * GW / 960 - cameraX * sp) % GW + GW) % GW;
+      const sy = st.y * GH / GROUND_Y;
+      const len = 3 + st.s * 9;
+      ctx.globalAlpha = 0.45 + st.b * 0.5;
+      dL(sx, sy, sx + len, sy, st.b > 0.7 ? "#a5f3fc" : "#ffffff", Math.max(1, st.s * 0.8));
+    });
+    ctx.globalAlpha = 1;
+  }
+  function drawShip(x, y, pal, flash, empty) {
+    const bodyCol = pal ? "#dbeafe" : "#f1f5f9";
+    const stripe = pal ? "#3b82f6" : "#22c55e";
+    const B = pal ? pal.body : "#4ade80", D = pal ? pal.dark : "#22c55e";
+    // engine flame
+    if (!empty) {
+      const fl = 16 + Math.sin(frame * 0.6) * 6;
+      ctx.save(); ctx.shadowColor = "#f97316"; ctx.shadowBlur = 16;
+      ctx.fillStyle = "#f97316";
+      ctx.beginPath(); ctx.moveTo(x - 40, y - 8); ctx.lineTo(x - 50 - fl, y + 1); ctx.lineTo(x - 40, y + 10); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath(); ctx.moveTo(x - 40, y - 4); ctx.lineTo(x - 42 - fl * 0.6, y + 1); ctx.lineTo(x - 40, y + 6); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    // the gun is mounted under the nose
+    if (!empty) drawGun(x + SHIP_GUN_X, y + SHIP_GUN_Y, 1, currentWeaponKey(), flash || 0);
+    // wings
+    ctx.fillStyle = stripe;
+    ctx.beginPath(); ctx.moveTo(x - 26, y + 8); ctx.lineTo(x - 46, y + 28); ctx.lineTo(x - 10, y + 12); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 26, y - 8); ctx.lineTo(x - 46, y - 26); ctx.lineTo(x - 12, y - 10); ctx.closePath(); ctx.fill();
+    // body
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath();
+    ctx.moveTo(x + 48, y + 2);
+    ctx.quadraticCurveTo(x + 22, y - 18, x - 36, y - 12);
+    ctx.lineTo(x - 42, y + 1);
+    ctx.lineTo(x - 36, y + 14);
+    ctx.quadraticCurveTo(x + 22, y + 18, x + 48, y + 2);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#64748b"; ctx.lineWidth = 2; ctx.stroke();
+    dR(x - 30, y + 3, 62, 5, stripe, 2);
+    dC(x + 32, y, 3, "#0ea5e9"); dC(x + 22, y, 2.5, "#0ea5e9");
+    // Davidi in the cockpit
+    if (!empty) {
+      dL(x - 9, y - 23, x - 12, y - 31, D, 1.5); dC(x - 12, y - 32, 2.2, "#facc15");
+      dL(x + 1, y - 23, x + 3, y - 31, D, 1.5); dC(x + 3, y - 32, 2.2, "#facc15");
+      dE(x - 4, y - 15, 10, 9, B, D, 1.5);
+      dE(x - 1, y - 17, 3.5, 4, "white"); dE(x + 6, y - 17, 3.5, 4, "white");
+      dC(x, y - 16.5, 1.8, "#1e1e1e"); dC(x + 7, y - 16.5, 1.8, "#1e1e1e");
+    }
+    // glass dome
+    ctx.fillStyle = "rgba(186,230,253,0.38)";
+    ctx.beginPath(); ctx.ellipse(x - 4, y - 11, 18, 17, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x - 4, y - 11, 13, Math.PI * 1.15, Math.PI * 1.45); ctx.stroke();
+  }
+  function drawShipPickup(sp) {
+    const sx = sp.x - cameraX;
+    if (sx < -120 || sx > GW + 120) return;
+    const bob = Math.sin(frame * 0.07) * 4;
+    ctx.save(); ctx.globalAlpha = 0.25; dE(sx, GROUND_Y + 34, 50, 7, "#000"); ctx.restore();
+    drawShip(sx, sp.y + bob, null, 0, true);
+    // sign
+    const ty = sp.y - 70 + Math.sin(frame * 0.1) * 5;
+    hudPanel(sx - 90, ty - 22, 180, 36, 18, "rgba(22,163,74,0.9)");
+    ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fff"; ctx.font = "700 18px 'Fredoka', sans-serif";
+    ctx.fillText("!קפוץ לחללית 🚀", sx, ty - 3);
+    ctx.font = "22px sans-serif"; ctx.fillText("⬇", sx, ty + 30);
+    ctx.restore();
+  }
+  function drawUFO(x, y) {
+    ctx.save();
+    // beam glow
+    ctx.globalAlpha = 0.12; dE(x, y + 18, 16, 10, "#a3e635"); ctx.globalAlpha = 1;
+    ctx.shadowColor = "#a3e635"; ctx.shadowBlur = 10;
+    dE(x, y + 3, 32, 10, "#475569", "#1e293b", 2);
+    ctx.shadowBlur = 0;
+    dE(x, y + 1, 26, 5, "#64748b");
+    // evil red alien under the dome
+    dE(x, y - 6, 9, 8, "#ef4444", "#b91c1c", 1.5);
+    dE(x - 3, y - 8, 2.5, 3, "#fde047"); dE(x + 3, y - 8, 2.5, 3, "#fde047");
+    dC(x - 3, y - 7.5, 1.2, "#1e1e1e"); dC(x + 3, y - 7.5, 1.2, "#1e1e1e");
+    dL(x - 5, y - 12, x - 1, y - 10, "#7f1d1d", 1.5); dL(x + 5, y - 12, x + 1, y - 10, "#7f1d1d", 1.5);
+    ctx.fillStyle = "rgba(163,230,53,0.35)";
+    ctx.beginPath(); ctx.ellipse(x, y - 2, 16, 15, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(217,249,157,0.8)"; ctx.lineWidth = 1.5; ctx.stroke();
+    for (let i = -2; i <= 2; i++) dC(x + i * 11, y + 5, 2.6, (Math.floor(frame / 8) + i) % 2 ? "#facc15" : "#f472b6");
+    ctx.restore();
+  }
+  function drawAsteroid(x, y, size, rot, hp) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.fillStyle = hp > 1 ? "#78716c" : "#8a817c";
+    ctx.beginPath();
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * Math.PI * 2, r = size * (0.78 + 0.22 * (((k * 7) % 3) / 2));
+      if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#44403c"; ctx.lineWidth = 2; ctx.stroke();
+    dC(-size * 0.3, -size * 0.2, size * 0.22, "#57534e");
+    dC(size * 0.3, size * 0.25, size * 0.16, "#57534e");
+    dC(size * 0.15, -size * 0.4, size * 0.1, "#57534e");
+    if (size > 25 && hp === 1) { dL(-size * 0.5, 0, size * 0.1, size * 0.1, "#292524", 2); dL(size * 0.1, size * 0.1, size * 0.3, -size * 0.4, "#292524", 2); }
+    ctx.restore();
+  }
+  function drawHomingMissile(x, y, vx, vy) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(vy, vx));
+    ctx.shadowColor = "#fb7185"; ctx.shadowBlur = 12;
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath(); ctx.moveTo(-10, -3); ctx.lineTo(-20 - Math.random() * 6, 0); ctx.lineTo(-10, 3); ctx.closePath(); ctx.fill();
+    dR(-10, -4, 18, 8, "#e11d48", 3);
+    ctx.fillStyle = "#fff1f2"; ctx.beginPath(); ctx.moveTo(8, -4); ctx.lineTo(15, 0); ctx.lineTo(8, 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#881337";
+    ctx.beginPath(); ctx.moveTo(-8, -4); ctx.lineTo(-12, -8); ctx.lineTo(-4, -4); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-8, 4); ctx.lineTo(-12, 8); ctx.lineTo(-4, 4); ctx.fill();
+    ctx.restore();
+  }
+  function drawHomingPickup(x, y) {
+    const bob = Math.sin(frame * 0.06) * 5, dy = y + bob;
+    ctx.shadowColor = "#fb7185"; ctx.shadowBlur = 14;
+    dR(x - 15, dy - 15, 30, 30, "#881337", 7);
+    dR(x - 12, dy - 12, 24, 24, "#e11d48", 5);
+    ctx.shadowBlur = 0;
+    ctx.font = "18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("🎯", x, dy + 1);
+    ctx.textBaseline = "alphabetic";
+    const sp = (frame * 0.12) % (Math.PI * 2);
+    dC(x + Math.cos(sp) * 22, dy + Math.sin(sp) * 18, 2, "#ffffff", 0.8);
+  }
+
   // Meteor drawing
   function drawMeteor(x, y, size) {
     ctx.shadowColor = "#ff6600"; ctx.shadowBlur = 10;
@@ -1767,7 +2056,8 @@
     const items = Object.entries(shopItems);
     items.forEach(([key, item], i) => {
       const iy = sy + 90 + i * 70;
-      const canBuy = score >= item.cost && !item.bought;
+      const full = key === "extraLife" && livesFull();
+      const canBuy = canBuyItem(key, item);
       ctx.fillStyle = item.bought ? "rgba(34,197,94,0.2)" : canBuy ? "rgba(99,102,241,0.3)" : "rgba(100,100,100,0.2)";
       ctx.beginPath(); ctx.roundRect(sx + 18, iy, sw - 36, 58, 12); ctx.fill();
       // Border for clickable
@@ -1780,12 +2070,15 @@
       ctx.font = "bold 18px 'Fredoka', sans-serif"; ctx.textAlign = "right";
       ctx.fillText(item.label, sx + sw - 40, iy + 24);
       ctx.fillStyle = "#94a3b8"; ctx.font = "14px 'Fredoka', sans-serif";
-      ctx.fillText(item.desc, sx + sw - 40, iy + 46);
+      ctx.fillText(full ? "יש לך את כל הלבבות (" + MAX_LIVES + ")" : item.desc, sx + sw - 40, iy + 46);
       // Price / bought
       ctx.textAlign = "left";
       if (item.bought) {
         ctx.fillStyle = "#4ade80"; ctx.font = "bold 16px 'Fredoka', sans-serif";
         ctx.fillText("✓ נקנה", sx + 30, iy + 35);
+      } else if (full) {
+        ctx.fillStyle = "#f87171"; ctx.font = "bold 16px 'Fredoka', sans-serif";
+        ctx.fillText("❤️ מלא", sx + 30, iy + 35);
       } else {
         ctx.fillStyle = canBuy ? "#fde047" : "#64748b";
         ctx.font = "bold 18px 'Bungee', Impact, sans-serif";
@@ -2060,6 +2353,7 @@
     return a;
   }
   function touchWho(x, y, dx, dy) {
+    if (level === 7) { dx = Math.max(dx, 44); dy = Math.min(dy, 30); }
     for (const pl of activePlayers()) if (Math.abs(pl.x - x) < dx && Math.abs(pl.y - y) < dy) return pl;
     return null;
   }
@@ -2095,6 +2389,19 @@
     });
   }
   function movePlayer(p, c) {
+    if (p.flash > 0) p.flash--;
+    if (level === 7) {
+      // Flying: free up/down/left/right while the screen keeps moving forward
+      const sp = 5;
+      if (c.left) p.x -= sp;
+      if (c.right) p.x += sp;
+      if (c.jump) p.y -= sp;
+      if (c.down) p.y += sp;
+      p.x += SHIP_SCROLL; p.right = true; p.ground = false; p.vy = 0;
+      p.y = Math.max(95, Math.min(GH - 110, p.y));
+      p.x = Math.max(cameraX + 60, Math.min(cameraX + GW * 0.75, p.x));
+      return;
+    }
     const baseSpd = shopItems.speedBoost.bought ? MOVE_SPEED * 1.4 : MOVE_SPEED;
     const baseAir = shopItems.speedBoost.bought ? AIR_MOVE_SPEED * 1.3 : AIR_MOVE_SPEED;
     const spd = p.ground ? baseSpd : baseAir;
@@ -2121,7 +2428,7 @@
     const sx = pl.x - cameraX;
     if (pl.down) {
       ctx.save(); ctx.translate(sx, pl.y - 10); ctx.scale(0.7, 0.7);
-      drawAlien(0, 10, true, true, pal);
+      drawAlien(0, 10, true, true, Object.assign({ noGun: true }, pal || { body: "#4ade80", dark: "#22c55e", line: "#166534" }));
       ctx.restore();
       ctx.save();
       const r = 44 + Math.sin(frame * 0.1) * 2;
@@ -2135,9 +2442,17 @@
       ctx.restore();
       return;
     }
-    drawAlien(sx, pl.y, pl.right, !pl.ground, pal);
+    if (level === 7) {
+      // in the ship, the ship itself blinks after a hit
+      ctx.save();
+      if (inv > 0 && Math.floor(frame / 4) % 2 === 0) ctx.globalAlpha = 0.35;
+      drawShip(sx, pl.y, pal, pl.flash, false);
+      ctx.restore();
+    }
+    else drawAlien(sx, pl.y, pl.right, !pl.ground, pal, pl.flash);
     if (twoPlayer) {
       ctx.save();
+      if (level === 7) ctx.translate(-52, 54); // badge sits by the ship's tail
       ctx.fillStyle = pal ? "#2563eb" : "#16a34a";
       ctx.beginPath(); ctx.arc(sx, pl.y - 76, 11, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
@@ -2145,7 +2460,7 @@
       ctx.fillText(pal ? "2" : "1", sx, pl.y - 75);
       ctx.restore();
     }
-    if (pal && inv > 0 && Math.floor(frame / 4) % 2 === 0) { ctx.globalAlpha = 0.3; dC(sx, pl.y - 10, 30, "white"); ctx.globalAlpha = 1; }
+    if (pal && level !== 7 && inv > 0 && Math.floor(frame / 4) % 2 === 0) { ctx.globalAlpha = 0.3; dC(sx, pl.y - 10, 30, "white"); ctx.globalAlpha = 1; }
   }
 
   function gameLoop() {
@@ -2167,8 +2482,9 @@
     const p = player;
 
     // Movement for each player
-    if (!player.down) movePlayer(player, { left: keys["ArrowLeft"], right: keys["ArrowRight"], jump: keys["ArrowUp"] });
-    if (player2 && !player2.down) movePlayer(player2, { left: keys["KeyA"], right: keys["KeyD"], jump: keys["KeyW"] });
+    if (!player.down) movePlayer(player, { left: keys["ArrowLeft"], right: keys["ArrowRight"], jump: keys["ArrowUp"], down: keys["ArrowDown"] });
+    if (player2 && !player2.down) movePlayer(player2, { left: keys["KeyA"], right: keys["KeyD"], jump: keys["KeyW"], down: keys["KeyS"] });
+    if (isMobile && btnDown.style.display !== (level === 7 ? "flex" : "none")) btnDown.style.display = level === 7 ? "flex" : "none";
     updateDownPlayers();
 
     // Spawn new platforms ahead as player moves
@@ -2182,7 +2498,8 @@
     // Camera smooth follow
     const leader = (player2 && !player2.down && (player.down || player2.x > player.x)) ? player2 : player;
     const targetCam = leader.x - GW * 0.35;
-    cameraX += (targetCam - cameraX) * 0.1;
+    if (level === 7) cameraX += SHIP_SCROLL; // the ship keeps flying
+    else cameraX += (targetCam - cameraX) * 0.1;
     if (player2) [player, player2].forEach(pl => {
       if (pl.down) return;
       if (pl.x < cameraX + 24) pl.x = cameraX + 24;
@@ -2203,10 +2520,28 @@
 
     // Lasers
     lasers = lasers.filter(l => {
+      if (l.homing) {
+        l.life--;
+        let tgt = null, bd = 1e9;
+        const cands = finalBoss ? enemies.concat([finalBoss]) : enemies;
+        cands.forEach(e => { const d = Math.hypot(e.x - l.x, e.y - l.y); if (d < bd && (e.x - l.x) * l.dir > -60) { bd = d; tgt = e; } });
+        if (tgt) {
+          const want = Math.atan2(tgt.y - l.y, tgt.x - l.x), cur = Math.atan2(l.vy, l.vx);
+          let da = want - cur;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          const na = cur + Math.max(-0.13, Math.min(0.13, da));
+          l.vx = Math.cos(na) * 8.5; l.vy = Math.sin(na) * 8.5;
+        }
+        l.x += l.vx; l.y += l.vy;
+        if (level === 7) l.x += SHIP_SCROLL;
+        const hsx = l.x - cameraX;
+        return l.life > 0 && hsx > -60 && hsx < GW + 60 && l.y > -40 && l.y < GH + 40;
+      }
       if (l.grenade) {
         l.x += l.vx; l.vy += l.grav; l.y += l.vy;
-        // Grenade explodes on ground — area damage
-        if (l.y >= GROUND_Y - 5) {
+        // Grenade explodes on ground — area damage (in space: after a short flight)
+        if (l.y >= GROUND_Y - 5 || (level === 7 && ++l.life > 40)) {
           // Area explosion — kill all enemies within radius
           for (let i = enemies.length - 1; i >= 0; i--) {
             if (Math.abs(enemies[i].x - l.x) < 80 && Math.abs(enemies[i].y - l.y) < 60) {
@@ -2242,7 +2577,12 @@
       spawnRate = 72; // level 6 — Saturn's ring
     }
     spawnTimer++;
-    if (spawnTimer >= spawnRate * 1.4 && !finalBossActive) {
+    if (level === 7) {
+      // Space: UFOs come from ahead, asteroids drift by
+      if (spawnTimer >= 150 && !levelTransition) { spawnTimer = 0; spawnSpaceFoe(cameraX + GW + 50); }
+      rockTimer++;
+      if (rockTimer >= 200 && !levelTransition) { rockTimer = 0; spawnRock(cameraX + GW + 50); }
+    } else if (spawnTimer >= spawnRate * 1.4 && !finalBossActive) {
       spawnTimer = 0;
       const fromR = Math.random() > 0.5;
       const spX = fromR ? (cameraX + GW + 40) : (cameraX - 40);
@@ -2264,6 +2604,7 @@
     while (nextEnemyX < cameraX + GW + 60) {
       if (!finalBossActive && !levelTransition) {
         const ex = Math.max(nextEnemyX, cameraX + GW + 40);
+        if (level === 7) { spawnSpaceFoe(ex); nextEnemyX += 650 + Math.random() * 300; continue; }
         const espd = -(0.9 + Math.random() * 0.8 + Math.min(level * 0.15, 0.6));
         enemies.push({ x: ex, y: GROUND_Y - 4, speed: espd, ci: Math.floor(Math.random()*3), v: Math.floor(Math.random()*2) });
       }
@@ -2291,7 +2632,7 @@
     });
 
     // Buddy alien spawning — spawns every ~900 frames if no active buddy/shield
-    if (shieldTimer <= 0 && !buddy && frame % 900 === 0 && Math.random() < 0.5 && buddyAliens.length < 1) {
+    if (level !== 7 && shieldTimer <= 0 && !buddy && frame % 900 === 0 && Math.random() < 0.5 && buddyAliens.length < 1) {
       buddyAliens.push({
         x: cameraX + GW * 0.6 + Math.random() * GW * 0.3,
         y: GROUND_Y - 10
@@ -2336,6 +2677,19 @@
         }
         // Boss moves slower
         e.x += e.speed * 0.5;
+      } else if (e.ufo) {
+        e.x += e.speed;
+        e.y = e.baseY + Math.sin(frame * 0.035 + e.phase) * 45;
+        e.shootTimer++;
+        if (e.shootTimer >= 230 && e.x - cameraX < GW - 40) {
+          e.shootTimer = 0;
+          const t = activePlayers()[0] || player;
+          const ddx = t.x - e.x, ddy = t.y - e.y, dd = Math.hypot(ddx, ddy) || 1;
+          enemyProjectiles.push({ x: e.x - 20, y: e.y, vx: ddx / dd * 2.8 + SHIP_SCROLL * 0.5, vy: ddy / dd * 2.8 });
+        }
+      } else if (e.rock) {
+        e.x += e.speed; e.y += e.vy; e.rot += e.spin;
+        if (e.y < 70 || e.y > GH - 120) e.vy *= -1;
       } else {
         e.x += e.speed;
       }
@@ -2343,7 +2697,7 @@
     });
 
     // Boss spawning (level 3+) — first one appears quickly
-    if (level >= 3 && !finalBossActive) {
+    if (level >= 3 && level !== 7 && !finalBossActive) {
       bossSpawnTimer++;
       const bossRate = bossSpawnTimer < 120 ? 120 : 350;
       if (bossSpawnTimer >= bossRate) {
@@ -2392,7 +2746,7 @@
       lasers = lasers.filter(l => {
         if (!finalBoss) return true;
         if (Math.abs(l.x - finalBoss.x) < 45 && Math.abs(l.y - finalBoss.y) < 55) {
-          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.ice ? 2 : 1;
+          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : l.ice ? 2 : 1;
           finalBoss.hp -= dmg;
           explosions.push({ x: finalBoss.x - cameraX + (Math.random()-0.5)*30, y: finalBoss.y - 20 + (Math.random()-0.5)*30, sf: frame });
           if (finalBoss.hp <= 0) {
@@ -2420,7 +2774,7 @@
     enemyProjectiles = enemyProjectiles.filter(ep => {
       ep.x += ep.vx;
       ep.y += ep.vy;
-      ep.vy += 0.06; // slight gravity arc
+      if (level !== 7) ep.vy += 0.06; // slight gravity arc (none in space)
       const sx = ep.x - cameraX;
       return sx > -40 && sx < GW + 40 && ep.y < GH;
     });
@@ -2469,6 +2823,24 @@
       }
       return ip.x > cameraX - 200;
     });
+    // Level 6: after enough coins on the ring, a spaceship lands ahead
+    if (level === 6 && !levelTransition && !shipPickup && coinsCollected >= ringStartCoins + RING_COINS) {
+      shipPickup = { x: Math.max(cameraX + GW + 80, leader.x + 500), y: GROUND_Y + 12 };
+    }
+    if (shipPickup) {
+      if (shipPickup.x < cameraX + 80) shipPickup.x = cameraX + GW * 0.7; // never left behind
+      if (touchWho(shipPickup.x, shipPickup.y - 20, 50, 60)) boardShip();
+    }
+    // Level 7: homing missile pickup
+    if (level === 7 && !hasHoming && homingPickups.length < 1 && frame % 300 === 0) {
+      homingPickups.push({ x: cameraX + GW + 40, y: 120 + Math.random() * (GH - 260) });
+    }
+    homingPickups = homingPickups.filter(hp => {
+      if (touchWho(hp.x, hp.y, 30, 40)) {
+        hasHoming = true; rebuildWeaponList(); currentWeapon = availableWeapons.indexOf("homing"); return false;
+      }
+      return hp.x > cameraX - 200;
+    });
     grenadePickups = grenadePickups.filter(gp => {
       if (touchWho(gp.x, gp.y, 30, 40)) {
         hasGrenade = true; return false;
@@ -2507,11 +2879,11 @@
       });
     }
 
-    // Player-heart pickup
+    // Player-heart pickup (never takes away hearts bought in the shop)
     heartPickups = heartPickups.filter(hp => {
       const who = touchWho(hp.x, hp.y, 28, 38);
       if (who) {
-        if (who === player) lives = Math.min(lives + 1, 5); else who.lives = Math.min(who.lives + 1, 5);
+        if (who === player) { if (lives < 5) lives++; } else if (who.lives < 5) who.lives++;
         return false;
       }
       return hp.x > cameraX - 200;
@@ -2545,8 +2917,8 @@
     lasers = lasers.filter(l => {
       let hit = false;
       enemies = enemies.filter(e => {
-        const hitDist = e.boss ? 30 : 24;
-        const hitDistY = e.boss ? 50 : 30;
+        const hitDist = e.boss ? 30 : e.rock ? e.size + 6 : e.ufo ? 32 : 24;
+        const hitDistY = e.boss ? 50 : e.rock ? e.size + 6 : 30;
         if (l.ice && l.hits.includes(e)) return true;
         if (Math.abs(l.x - e.x) < hitDist && Math.abs(l.y - e.y) < hitDistY) {
           hit = true;
@@ -2554,22 +2926,28 @@
           if (e.boss) {
             // Rocket kills boss instantly
             if (l.rocket) {
-              score += 10; 
+              score += 10;
               explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true });
               return false; // boss dead
             }
             // Normal/powered laser: reduce HP (ice hits harder)
             e.hp -= l.ice ? 2 : 1;
             if (e.hp <= 0) {
-              score += 10; 
+              score += 10;
               explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true });
               return false;
             }
             // Boss survives — laser consumed but boss stays
             return true;
+          } else if (e.hp > 1) {
+            // Big asteroid — needs two hits (strong weapons break it at once)
+            e.hp -= (l.rocket || l.homing || l.ice || l.grenade) ? 2 : 1;
+            explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
+            if (e.hp <= 0) { score += 8; explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true }); return false; }
+            return true;
           } else {
             // Normal enemy
-            score += 5; 
+            score += e.rock ? 4 : 5;
             explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
             return false;
           }
@@ -2638,6 +3016,8 @@
       drawHills();
       TREE_DEFS.forEach(t => drawTree(wrapX(t.o, 0.7), t.v));
       drawGround();
+    } else if (level === 7) {
+      drawWarpSky();
     } else if (level === 6) {
       drawRingSky(); drawRingGround();
     } else if (level === 5) {
@@ -2665,6 +3045,8 @@
     heartPickups.forEach(hp => { const sx=hp.x-cameraX; if(sx>-40&&sx<GW+40) drawHeartPickup(sx, hp.y); });
     coinMultPickups.forEach(cm => { const sx=cm.x-cameraX; if(sx>-40&&sx<GW+40) drawCoinMultPickup(sx, cm.y); });
     // Grenade pickups
+    if (shipPickup) drawShipPickup(shipPickup);
+    homingPickups.forEach(hp => { const sx=hp.x-cameraX; if(sx>-40&&sx<GW+40) drawHomingPickup(sx, hp.y); });
     icePickups.forEach(ip => { const sx=ip.x-cameraX; if(sx>-40&&sx<GW+40) drawIcePickup(sx, ip.y); });
     grenadePickups.forEach(gp => { const sx=gp.x-cameraX; if(sx>-40&&sx<GW+40) drawGrenadePickup(sx, gp.y); });
     // Meteors
@@ -2673,6 +3055,8 @@
     enemies.forEach(e => {
       const sx = e.x - cameraX;
       if (e.boss) drawBossAlien(sx, e.y, e.hp);
+      else if (e.ufo) drawUFO(sx, e.y);
+      else if (e.rock) drawAsteroid(sx, e.y, e.size, e.rot, e.hp);
       else if (level === 6) drawIceEnemy(sx, e.y, e.v);
       else if (level === 5) drawMarsEnemy(sx, e.y, e.v);
       else if (level === 4) drawSpaceEnemy(sx, e.y, e.v);
@@ -2681,7 +3065,8 @@
     enemyProjectiles.forEach(ep => { const sx=ep.x-cameraX; drawEnemyProjectile(sx, ep.y); });
     lasers.forEach(l => {
       const sx = l.x - cameraX;
-      if (l.rocket) drawRocket(sx, l.y, l.dir);
+      if (l.homing) drawHomingMissile(sx, l.y, l.vx, l.vy);
+      else if (l.rocket) drawRocket(sx, l.y, l.dir);
       else if (l.grenade) drawGrenadeProjectile(sx, l.y, l.dir);
       else if (l.ice) drawIceBeam(sx, l.y, l.dir);
       else drawLaser(sx, l.y, l.powered, l.buddy);
@@ -2723,7 +3108,7 @@
     }
 
     // Player blinks when invincible (already drawn above, re-draw with blink)
-    if (invincibleTimer > 0 && !player.down && Math.floor(frame / 4) % 2 === 0) {
+    if (invincibleTimer > 0 && !player.down && level !== 7 && Math.floor(frame / 4) % 2 === 0) {
       // Draw white flash over player position
       ctx.globalAlpha = 0.3;
       dC(psx, p.y - 10, 30, "white");
