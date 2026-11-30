@@ -226,7 +226,7 @@
   const HILL_D = [{o:150,rx:200,ry:60,a:0.5},{o:500,rx:250,ry:50,a:0.4},{o:750,rx:180,ry:55,a:0.45}];
 
   const canvas = document.getElementById("game-canvas");
-  const ctx = canvas.getContext("2d");
+  let ctx = canvas.getContext("2d"); // swapped briefly when drawing into a cached layer
   canvas.width = GW; canvas.height = GH;
 
   const finalScoreEl = document.getElementById("final-score");
@@ -1636,8 +1636,18 @@
       ctx.fill("evenodd");
     }
   }
+  // The ring and Saturn never change, so they are drawn once into a cached
+  // layer (rebuilt only when the screen width changes). Drawing them every
+  // frame made level 6 run in slow motion on phones.
+  let ringLayer = null, ringLayerW = 0;
+  function buildRingLayer() {
+    const c = document.createElement("canvas"); c.width = GW; c.height = GH;
+    const real = ctx; ctx = c.getContext("2d");
+    drawRingStatic();
+    ctx = real;
+    ringLayer = c; ringLayerW = GW;
+  }
   function drawRingSky() {
-    const g = ringGeom();
     const sky = ctx.createLinearGradient(0, 0, 0, GH);
     sky.addColorStop(0, "#070b1f"); sky.addColorStop(0.55, "#1b1748"); sky.addColorStop(1, "#33285e");
     ctx.fillStyle = sky; ctx.fillRect(0, 0, GW, GH);
@@ -1645,6 +1655,11 @@
       const tw = 0.3 + 0.7 * Math.abs(Math.sin(frame * st.sp + st.b * 10));
       dC(st.x * GW / 960, st.y * 0.75, st.s, "#ffffff", tw * 0.8);
     });
+    if (!ringLayer || ringLayerW !== GW) buildRingLayer();
+    ctx.drawImage(ringLayer, 0, 0);
+  }
+  function drawRingStatic() {
+    const g = ringGeom();
     // Whole ring first (its far half will stay behind the planet)
     drawRingBands(g);
     // far half is in shadow / farther away
@@ -1664,16 +1679,13 @@
     bands.forEach((c, i) => {
       ctx.fillStyle = c;
       ctx.beginPath();
-      ctx.ellipse(px, py - r + i * bh + bh / 2, r * 1.2, bh * 0.62 + 2, Math.sin(frame * 0.003 + i) * 0.02, 0, Math.PI * 2);
+      ctx.ellipse(px, py - r + i * bh + bh / 2, r * 1.2, bh * 0.62 + 2, Math.sin(i) * 0.02, 0, Math.PI * 2);
       ctx.fill();
     });
     const shade = ctx.createRadialGradient(px - r * 0.45, py - r * 0.45, r * 0.15, px, py, r * 1.05);
     shade.addColorStop(0, "rgba(255,255,255,0.18)"); shade.addColorStop(1, "rgba(25,15,55,0.6)");
     ctx.fillStyle = shade; ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
     ctx.restore();
-  }
-  function drawRingGround() {
-    const g = ringGeom();
     // Near half of the ring passes in front of the planet
     ctx.save();
     ctx.beginPath(); ctx.rect(0, g.cy, GW, GH - g.cy); ctx.clip();
@@ -1685,6 +1697,13 @@
     // bright rim on the inner edge
     ctx.strokeStyle = "rgba(255,248,230,0.9)"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.ellipse(g.cx, g.cy, g.rxi, g.ryi, 0, 0, Math.PI); ctx.stroke();
+    ctx.restore();
+  }
+  function drawRingGround() {
+    const g = ringGeom();
+    // Only the moving parts are drawn every frame
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, g.cy, GW, GH - g.cy); ctx.clip();
     // Ring surface moves under the runners: seams and ice chunks travel along the curve
     const tWalk = 0.3;
     const rWalk = g.rxi + (g.rxo - g.rxi) * tWalk;
@@ -2407,10 +2426,10 @@
     const spd = p.ground ? baseSpd : baseAir;
     if (c.left) { p.x -= spd; p.right = false; }
     if (c.right) { p.x += spd; p.right = true; }
-    const baseJump = level === 6 ? -12 : JUMP_FORCE;
+    const baseJump = level === 6 ? -13.2 : JUMP_FORCE;
     const jf = shopItems.superJump.bought ? baseJump * 1.25 : baseJump;
     if (c.jump && p.ground) { p.vy = jf; p.ground = false; }
-    p.vy += (level === 6 ? 0.36 : GRAVITY); p.y += p.vy;
+    p.vy += (level === 6 ? 0.45 : GRAVITY); p.y += p.vy;
     if (p.y >= GROUND_Y) { p.y = GROUND_Y; p.vy = 0; p.ground = true; }
     else if (p.vy > 0) p.ground = false;
     if (p.vy >= 0) {
@@ -2442,14 +2461,12 @@
       ctx.restore();
       return;
     }
-    if (level === 7) {
-      // in the ship, the ship itself blinks after a hit
-      ctx.save();
-      if (inv > 0 && Math.floor(frame / 4) % 2 === 0) ctx.globalAlpha = 0.35;
-      drawShip(sx, pl.y, pal, pl.flash, false);
-      ctx.restore();
-    }
+    // after a hit the character (or ship) itself blinks
+    ctx.save();
+    if (inv > 0 && Math.floor(frame / 4) % 2 === 0) ctx.globalAlpha = 0.35;
+    if (level === 7) drawShip(sx, pl.y, pal, pl.flash, false);
     else drawAlien(sx, pl.y, pl.right, !pl.ground, pal, pl.flash);
+    ctx.restore();
     if (twoPlayer) {
       ctx.save();
       if (level === 7) ctx.translate(-52, 54); // badge sits by the ship's tail
@@ -2460,7 +2477,7 @@
       ctx.fillText(pal ? "2" : "1", sx, pl.y - 75);
       ctx.restore();
     }
-    if (pal && level !== 7 && inv > 0 && Math.floor(frame / 4) % 2 === 0) { ctx.globalAlpha = 0.3; dC(sx, pl.y - 10, 30, "white"); ctx.globalAlpha = 1; }
+
   }
 
   function gameLoop() {
@@ -3108,12 +3125,7 @@
     }
 
     // Player blinks when invincible (already drawn above, re-draw with blink)
-    if (invincibleTimer > 0 && !player.down && level !== 7 && Math.floor(frame / 4) % 2 === 0) {
-      // Draw white flash over player position
-      ctx.globalAlpha = 0.3;
-      dC(psx, p.y - 10, 30, "white");
-      ctx.globalAlpha = 1;
-    }
+
 
     // All lives gone — game over
     if (playerHit || gameOverPending) {
