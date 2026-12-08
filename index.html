@@ -207,6 +207,7 @@
       <button class="touch-btn touch-btn-shoot" id="btn-shoot">💥</button>
       <button class="touch-btn touch-btn-jump" id="btn-jump">⬆</button>
       <button class="touch-btn" id="btn-weapon" style="width:50px;height:50px;font-size:18px;background:rgba(139,92,246,0.35);border-color:rgba(139,92,246,0.7);position:absolute;bottom:80px;right:16px;">🔄</button>
+      <button class="touch-btn" id="btn-time" style="width:50px;height:50px;font-size:20px;background:rgba(56,189,248,0.35);border-color:rgba(56,189,248,0.7);position:absolute;bottom:80px;right:76px;opacity:0.35;">⏱️</button>
     </div>
   </div>
 </div>
@@ -285,6 +286,31 @@
   let coinsCollected, nextCoinX, nextEnemyX;
   let victoryBonusLeft, victoryFrame, victoryCoinsFx, victoryNewRecord;
   let ringStartCoins, shipPickup, homingPickups, hasHoming, rockTimer;
+  // Time stop power (charges from defeating enemies) and the smart potion (shows up when lives are low)
+  let timePower = 0, timeStopTimer = 0, potions = [], potionCooldown = 0, toasts = [];
+  const TIME_STOP_FRAMES = 300;   // 5 seconds frozen
+  const POTION_COOLDOWN = 1200;   // at least 20 seconds between potions
+  const BOSS_HP_SHOWN = 2000;     // the number shown on the final boss's life bar
+  function addPower(n) {
+    if (timeStopTimer > 0 || timePower >= 100) return;
+    timePower = Math.min(100, timePower + n);
+    if (timePower >= 100) toast(isMobile ? "⏱️ !עצירת זמן מוכנה" : "⏱️ !עצירת זמן מוכנה — Enter", "#7dd3fc");
+  }
+  function toast(text, color) { toasts.push({ text, color: color || "#fde047", t: 100 }); }
+  function useTimeStop() {
+    if (state !== "playing" || gamePaused || shopOpen || victoryScreen) return;
+    if (timePower < 100 || timeStopTimer > 0) return;
+    timePower = 0; timeStopTimer = TIME_STOP_FRAMES;
+    toast("⏱️ !הזמן עצר", "#7dd3fc");
+  }
+  const FLY = () => level >= 7; // levels 7+ are flown in the spaceship
+  // Level 7 ends with the mothership; level 8 is Uranus
+  let shipStartCoins = 0, mothership = null, portal = null;
+  let gates = [], nextGateX = 0, iceClouds = [], nextCloudX = 0;
+  let flipAmt = 0, flipTarget = 0, flipTimer = 0;
+  let hasBoomerang = false, boomerangPickups = [];
+  const SHIP_COINS = 300;        // coins in the spaceship before the mothership arrives
+  const MOTHER_HP = 45, MOTHER_HP_SHOWN = 3000, MOTHER_BONUS = 300;
   const RING_COINS = 300;      // coins to collect on the ring before the spaceship lands
   const SHIP_SCROLL = 3.2;     // level 7: the screen keeps flying forward
   const SHIP_GUN_X = 14, SHIP_GUN_Y = 13; // where the gun is mounted under the ship
@@ -322,6 +348,9 @@
     hasIce = false;
     ringStartCoins = 0; shipPickup = null; homingPickups = []; hasHoming = false; rockTimer = 0;
     gamePaused = false;
+    timePower = 0; timeStopTimer = 0; potions = []; potionCooldown = 0; toasts = [];
+    shipStartCoins = 0; mothership = null; portal = null; gates = []; iceClouds = []; nextGateX = 0; nextCloudX = 0;
+    flipAmt = 0; flipTarget = 0; flipTimer = 0; hasBoomerang = false; boomerangPickups = [];
     finalBoss = null;
     finalBossActive = false;
     victoryScreen = false;
@@ -400,7 +429,7 @@
   }
 
   function spawnPlatform(wx) {
-    if (level === 7) return; // open space — no platforms
+    if (FLY()) return; // open space — no platforms
     if (level === 6) { spawnRingTower(wx); return; }
     const pw = 90 + Math.random() * 40; // width 90-130
     // Tiered heights: most platforms are low (easily reachable from ground),
@@ -428,7 +457,7 @@
   }
 
   function spawnCoinGroup(wx) {
-    if (level === 7) {
+    if (FLY()) {
       // coin trails floating in space, in a wave
       const n = 5 + Math.floor(Math.random() * 3), baseY = 110 + Math.random() * (GH - 280);
       for (let i = 0; i < n; i++) {
@@ -465,7 +494,7 @@
 
   // ===== LEVEL 7: Davidi jumps into a spaceship =====
   function boardShip() {
-    shipPickup = null;
+    shipPickup = null; shipStartCoins = coinsCollected;
     level = 7;
     levelTransition = true; transitionFrame = 0;
     enemies = []; enemyProjectiles = []; meteors = []; buddyAliens = []; platforms = []; coins = [];
@@ -485,6 +514,19 @@
       enemies.push({ x, y: by, baseY: by, phase: Math.random() * 6, speed: -(1.2 + Math.random() * 0.9), ufo: true,
         shootTimer: Math.floor(Math.random() * 100), ci: 0, v: 0 });
     } else spawnRock(x);
+  }
+
+  // ===== LEVEL 8: through the portal to Uranus =====
+  function goUranus() {
+    portal = null; mothership = null;
+    level = 8;
+    levelTransition = true; transitionFrame = 0;
+    enemies = []; enemyProjectiles = []; coins = [];
+    nextCoinX = cameraX + GW + 200; nextEnemyX = cameraX + GW + 600; rockTimer = 0;
+    gates = []; nextGateX = cameraX + GW + 350; iceClouds = []; nextCloudX = cameraX + GW + 200;
+    flipAmt = 0; flipTarget = 0; flipTimer = 1100; // first flip after ~18 seconds
+    invincibleTimer = 150;
+    if (!hasBoomerang) boomerangPickups.push({ x: cameraX + GW * 0.9, y: GH / 2 - 40 });
   }
 
   function fitCanvas() {
@@ -524,7 +566,7 @@
     const keepRocket = hasRocket;
     const keepGrenade = hasGrenade;
     const keepIce = hasIce;
-    const keepHoming = hasHoming, keepRing = ringStartCoins;
+    const keepHoming = hasHoming, keepRing = ringStartCoins, keepBoom = hasBoomerang, keepShip = shipStartCoins;
     const keepShop = JSON.parse(JSON.stringify(shopItems));
     const keepDist = maxDistance;
     const keepCoins = coinsCollected;
@@ -537,7 +579,7 @@
     hasRocket = keepRocket;
     hasGrenade = keepGrenade;
     hasIce = keepIce;
-    hasHoming = keepHoming; ringStartCoins = keepRing;
+    hasHoming = keepHoming; ringStartCoins = keepRing; hasBoomerang = keepBoom; shipStartCoins = keepShip;
     shopItems = keepShop;
     maxDistance = keepDist;
     coinsCollected = keepCoins;
@@ -554,6 +596,7 @@
     if (hasGrenade) availableWeapons.push("grenade");
     if (hasIce) availableWeapons.push("ice");
     if (hasHoming) availableWeapons.push("homing");
+    if (hasBoomerang) availableWeapons.push("boomerang");
     if (currentWeapon >= availableWeapons.length) currentWeapon = 0;
   }
 
@@ -565,17 +608,17 @@
 
   function getWeaponName() {
     rebuildWeaponList();
-    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח", homing: "🎯 טיל מונחה" };
+    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח", homing: "🎯 טיל מונחה", boomerang: "🪃 בומרנג" };
     return names[availableWeapons[currentWeapon]] || "לייזר";
   }
 
   // Where the gun's barrel ends, relative to the alien's position
-  const GUN_LEN = { laser: 28, dual: 30, triple: 28, rocket: 36, grenade: 30, ice: 34, homing: 32 };
+  const GUN_LEN = { laser: 28, dual: 30, triple: 28, rocket: 36, grenade: 30, ice: 34, homing: 32, boomerang: 24 };
   const GUN_SCALE = 1.3, GUN_HAND = 12; // gun is drawn at the hand, 12px in front of the body
   function currentWeaponKey() { rebuildWeaponList(); return availableWeapons[currentWeapon] || "laser"; }
   function muzzleOf(p) {
     const dir = p.right ? 1 : -1;
-    if (level === 7) return { x: p.x + SHIP_GUN_X + (GUN_LEN[currentWeaponKey()] || 30) * GUN_SCALE, y: p.y + SHIP_GUN_Y };
+    if (FLY()) return { x: p.x + SHIP_GUN_X + (GUN_LEN[currentWeaponKey()] || 30) * GUN_SCALE, y: p.y + SHIP_GUN_Y };
     return { x: p.x + dir * (GUN_HAND + (GUN_LEN[currentWeaponKey()] || 30) * GUN_SCALE), y: p.y - 8 };
   }
 
@@ -598,8 +641,12 @@
       // Ice beam — passes through every enemy in its path
       lasers.push({ x: m.x, y: m.y, dir, vy: 0, ice: true, hits: [] });
     } else if (wep === "grenade") {
-      if (level === 7) lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -1.5, grenade: true, grav: 0.06, life: 0 });
+      if (FLY()) lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -1.5, grenade: true, grav: 0.06, life: 0 });
       else lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -6, grenade: true, grav: 0.15 });
+    } else if (wep === "boomerang") {
+      // Boomerang — flies out, passes through enemies and comes back (max 2 in the air)
+      if (lasers.filter(l => l.boom && l.owner === p).length >= 2) { p.flash = 0; return; }
+      lasers.push({ x: m.x, y: m.y, dir, vx: 12 * dir, vy: 0, boom: true, owner: p, t: 0, hits: [], back: false, rot: 0 });
     } else if (wep === "homing") {
       // Homing missile — chases the nearest enemy
       lasers.push({ x: m.x, y: m.y, dir, vx: 7 * dir, vy: 0, homing: true, life: 150 });
@@ -612,19 +659,20 @@
     }
   }
 
-  const ALL_WEAPONS = ["laser", "dual", "triple", "rocket", "grenade", "ice", "homing"];
+  const ALL_WEAPONS = ["laser", "dual", "triple", "rocket", "grenade", "ice", "homing", "boomerang"];
   // Keyboard
   window.addEventListener("keydown", e => {
     if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)) e.preventDefault();
     keys[e.key] = true; keys[e.code] = true; // e.code works on Hebrew keyboard layout too
     if (e.key === " " && state === "playing" && !gamePaused && !player.down) shootLaser();
     if (e.code === "KeyF" && !e.repeat && player2 && !player2.down && state === "playing" && !gamePaused && !shopOpen) shootLaser(player2);
+    if ((e.key === "Enter" || e.code === "KeyT") && !e.repeat && state === "playing") { e.preventDefault(); useTimeStop(); }
     if ((e.code === "KeyP" || e.key === "Escape") && state === "playing") {
       gamePaused = !gamePaused;
       if (!gamePaused) gameLoop();
     }
-    // Number keys 1-7 for weapon selection (Roblox style)
-    if (state === "playing" && e.key >= "1" && e.key <= "7") {
+    // Number keys 1-8 for weapon selection (Roblox style)
+    if (state === "playing" && e.key >= "1" && e.key <= "8") {
       rebuildWeaponList();
       const allWeapons = ALL_WEAPONS;
       const wantedWeapon = allWeapons[parseInt(e.key) - 1];
@@ -710,6 +758,7 @@
       shopOpen = true;
       return;
     }
+    if (inRect(mx, my, hudRects().time) && state === "playing") { useTimeStop(); return; }
     // Weapon hotbar click
     if (state === "playing" && !shopOpen) {
       const { slotW, slotH, gap, startX, sy } = hotbarGeom();
@@ -751,6 +800,7 @@
     if (inRect(mx, my, hudRects().shop) && state === "playing") {
       shopOpen = true; return;
     }
+    if (inRect(mx, my, hudRects().time) && state === "playing") { useTimeStop(); return; }
   });
 
   // Touch controls
@@ -775,6 +825,9 @@
   const btnWeapon = document.getElementById("btn-weapon");
   btnWeapon.addEventListener("touchstart", e => { e.preventDefault(); if (state === "playing") cycleWeapon(); }, { passive: false });
   btnWeapon.addEventListener("contextmenu", e => e.preventDefault());
+  const btnTime = document.getElementById("btn-time");
+  btnTime.addEventListener("touchstart", e => { e.preventDefault(); useTimeStop(); }, { passive: false });
+  btnTime.addEventListener("contextmenu", e => e.preventDefault());
 
   // Drawing helpers
   function dC(x,y,r,f,a) { ctx.globalAlpha=a??1; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle=f; ctx.fill(); ctx.globalAlpha=1; }
@@ -948,6 +1001,13 @@
         ctx.fillText("!דוידי טס בחללית 🚀", GW/2, GH/2 + 20);
         ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
         ctx.fillText("⬆ ⬇ טסים למעלה ולמטה", GW/2, GH/2 + 48);
+      } else if (level === 8) {
+        ctx.fillText("LEVEL 8", GW/2, GH/2 - 20);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 20px 'Fredoka', sans-serif";
+        ctx.fillText("!דוידי טס לאורנוס 🩵", GW/2, GH/2 + 20);
+        ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
+        ctx.fillText("כוכב שמסתובב על הצד — לפעמים הכל מתהפך!", GW/2, GH/2 + 48);
       }
     }
   }
@@ -984,6 +1044,14 @@
       ctx.shadowBlur = 0;
       ctx.fillStyle = "#ecfeff";
       ctx.beginPath(); ctx.moveTo(22, -4); ctx.lineTo(28, 0); ctx.lineTo(22, 1); ctx.closePath(); ctx.fill();
+    } else if (wep === "boomerang") {
+      // Holding a wooden boomerang, ready to throw
+      ctx.save(); ctx.translate(10, -2); ctx.rotate(-0.35);
+      ctx.strokeStyle = "#78350f"; ctx.lineWidth = 9; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(-6, 8); ctx.lineTo(4, -4); ctx.lineTo(18, 2); ctx.stroke();
+      ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(-6, 8); ctx.lineTo(4, -4); ctx.lineTo(18, 2); ctx.stroke();
+      ctx.restore();
     } else if (wep === "homing") {
       // Homing launcher — red tube with a targeting scope
       dR(-6, -6, 34, 12, "#be123c", 5);
@@ -1021,7 +1089,7 @@
     // Muzzle flash right after a shot
     if (flash > 0) {
       const L = GUN_LEN[wep] || 30;
-      const col = { laser: "#bfff00", dual: "#ff99cc", triple: "#fdba74", rocket: "#fbbf24", grenade: "#86efac", ice: "#a5f3fc", homing: "#fb7185" }[wep] || "#fde047";
+      const col = { laser: "#bfff00", dual: "#ff99cc", triple: "#fdba74", rocket: "#fbbf24", grenade: "#86efac", ice: "#a5f3fc", homing: "#fb7185", boomerang: "#fcd34d" }[wep] || "#fde047";
       const r = 4 + flash * 1.4;
       dC(L, 0, r, col, 0.85);
       dC(L, 0, r * 0.5, "#ffffff", 0.9);
@@ -1159,9 +1227,9 @@
     rebuildWeaponList();
     const { slotW, slotH, gap, startX, sy } = hotbarGeom();
     const allWeapons = ALL_WEAPONS;
-    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️", homing: "🎯" };
-    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח", homing: "מונחה" };
-    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2", homing: "#e11d48" };
+    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️", homing: "🎯", boomerang: "🪃" };
+    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח", homing: "מונחה", boomerang: "בומרנג" };
+    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2", homing: "#e11d48", boomerang: "#b45309" };
 
     for (let i = 0; i < allWeapons.length; i++) {
       const wx = startX + i * (slotW + gap);
@@ -1219,6 +1287,7 @@
     return {
       pause: { x: GW - 60, y: 12, w: 48, h: 48 },
       shop:  { x: GW - 60 - 12 - 116, y: 12, w: 116, h: 48 },
+      time:  { x: 152, y: 68 + (player2 ? 56 : 0), w: 150, h: 38 },
     };
   }
   function inRect(mx, my, r) { return mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h; }
@@ -1230,7 +1299,7 @@
     ctx.restore();
   }
   function hotbarGeom() {
-    const slotW = 58, slotH = 52, gap = 7, n = ALL_WEAPONS.length;
+    const slotW = isMobile ? 47 : 58, slotH = 52, gap = isMobile ? 4 : 7, n = ALL_WEAPONS.length; // narrower on phones so the touch buttons don't cover it
     const totalW = n * slotW + (n - 1) * gap;
     return { slotW, slotH, gap, startX: GW / 2 - totalW / 2, sy: GH - slotH - 6 };
   }
@@ -1443,13 +1512,80 @@
   }
 
   function drawLevelIndicator() {
-    const icons = ["🌳","🌙","👾","🚀","🔴","🪐","🛸"];
+    const icons = ["🌳","🌙","👾","🚀","🔴","🪐","🛸","🩵"];
     const LY = player2 ? 56 : 0;
     hudPanel(12, 68 + LY, 132, 38, 19);
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "#fde047"; ctx.font = "700 19px 'Fredoka', sans-serif";
     ctx.fillText((icons[level - 1] || "") + " שלב " + level, 12 + 66, 88 + LY);
     ctx.restore();
+  }
+
+  // ===== Time stop meter (next to the level badge) =====
+  function drawTimeHUD() {
+    const r = hudRects().time;
+    const ready = timePower >= 100 && timeStopTimer <= 0;
+    const glow = ready ? 0.6 + 0.4 * Math.abs(Math.sin(frame * 0.12)) : 0;
+    hudPanel(r.x, r.y, r.w, r.h, 19, ready ? `rgba(14,116,144,${0.6 + glow * 0.3})` : null);
+    if (ready) { ctx.save(); ctx.strokeStyle = `rgba(253,224,71,${glow})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 19); ctx.stroke(); ctx.restore(); }
+    ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "center";
+    ctx.font = "20px sans-serif"; ctx.fillText("⏱️", r.x + r.w - 20, r.y + r.h / 2 + 1);
+    const bx = r.x + 12, bw = r.w - 48, by = r.y + r.h / 2 - 6;
+    if (ready) {
+      ctx.fillStyle = "#fde047"; ctx.font = "700 15px 'Fredoka', sans-serif";
+      ctx.fillText(isMobile ? "!מוכן" : "!מוכן Enter", bx + bw / 2, r.y + r.h / 2 + 1);
+    } else {
+      const pct = timeStopTimer > 0 ? timeStopTimer / TIME_STOP_FRAMES : timePower / 100;
+      dR(bx, by, bw, 12, "rgba(255,255,255,0.15)", 6);
+      if (pct > 0) dR(bx, by, bw * pct, 12, timeStopTimer > 0 ? "#7dd3fc" : "#38bdf8", 6);
+    }
+    ctx.restore();
+  }
+  // Blue frozen look while time is stopped
+  function drawTimeFreeze() {
+    if (timeStopTimer <= 0) return;
+    ctx.save();
+    ctx.fillStyle = "rgba(30,64,175,0.22)"; ctx.fillRect(0, 0, GW, GH);
+    const vg = ctx.createRadialGradient(GW / 2, GH / 2, GH * 0.3, GW / 2, GH / 2, GW * 0.7);
+    vg.addColorStop(0, "rgba(186,230,253,0)"); vg.addColorStop(1, "rgba(186,230,253,0.35)");
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, GW, GH);
+    ctx.fillStyle = "#e0f2fe"; ctx.font = "700 26px 'Fredoka', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,0.5)"; ctx.shadowBlur = 6;
+    ctx.fillText("⏱️ " + Math.ceil(timeStopTimer / 60), GW / 2, 160);
+    ctx.restore();
+  }
+  // Smart potion — a pink bottle that shows up when Davidi is low on hearts
+  function drawPotion(x, y) {
+    const dy = y + Math.sin(frame * 0.07) * 5;
+    ctx.save();
+    ctx.shadowColor = "#f472b6"; ctx.shadowBlur = 18;
+    dC(x, dy + 4, 13, "#be185d");
+    dC(x, dy + 4, 10.5, "#f472b6");
+    dR(x - 5, dy - 16, 10, 10, "#fbcfe8", 2);
+    ctx.shadowBlur = 0;
+    dR(x - 6, dy - 21, 12, 6, "#92400e", 2);
+    dC(x - 4, dy + 1, 3, "#ffffff", 0.7);
+    dC(x + 3, dy + 7, 2, "#ffffff", 0.5);
+    for (let i = 0; i < 2; i++) {
+      const t = ((frame * 0.03 + i * 0.5) % 1);
+      dC(x + (i ? 4 : -3), dy - 22 - t * 16, 2.5 * (1 - t), "#f9a8d4", 0.8 * (1 - t));
+    }
+    ctx.direction = "ltr"; ctx.font = "700 12px 'Fredoka', sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#fff";
+    ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 3;
+    ctx.fillText("+2 ❤️", x, dy + 34);
+    ctx.restore();
+  }
+  function drawToasts() {
+    toasts = toasts.filter(t => t.t > 0);
+    toasts.forEach((t, i) => {
+      t.t--;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, t.t / 25);
+      ctx.fillStyle = t.color; ctx.font = "700 24px 'Fredoka', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 6;
+      ctx.fillText(t.text, GW / 2, 200 + i * 34 - (100 - t.t) * 0.15);
+      ctx.restore();
+    });
   }
 
   // Space enemy (level 4) — glowing galactic alien
@@ -1912,7 +2048,7 @@
     ctx.shadowBlur = 0;
     dE(x, y + 1, 26, 5, "#64748b");
     // evil red alien under the dome
-    dE(x, y - 6, 9, 8, "#ef4444", "#b91c1c", 1.5);
+    if (level === 8) dE(x, y - 6, 9, 8, "#a855f7", "#7e22ce", 1.5); else dE(x, y - 6, 9, 8, "#ef4444", "#b91c1c", 1.5);
     dE(x - 3, y - 8, 2.5, 3, "#fde047"); dE(x + 3, y - 8, 2.5, 3, "#fde047");
     dC(x - 3, y - 7.5, 1.2, "#1e1e1e"); dC(x + 3, y - 7.5, 1.2, "#1e1e1e");
     dL(x - 5, y - 12, x - 1, y - 10, "#7f1d1d", 1.5); dL(x + 5, y - 12, x + 1, y - 10, "#7f1d1d", 1.5);
@@ -1924,17 +2060,19 @@
   }
   function drawAsteroid(x, y, size, rot, hp) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
-    ctx.fillStyle = hp > 1 ? "#78716c" : "#8a817c";
+    const icy = level === 8;
+    ctx.fillStyle = icy ? (hp > 1 ? "#7fb3c8" : "#9cc9da") : (hp > 1 ? "#78716c" : "#8a817c");
     ctx.beginPath();
     for (let k = 0; k < 9; k++) {
       const a = (k / 9) * Math.PI * 2, r = size * (0.78 + 0.22 * (((k * 7) % 3) / 2));
       if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
     }
     ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "#44403c"; ctx.lineWidth = 2; ctx.stroke();
-    dC(-size * 0.3, -size * 0.2, size * 0.22, "#57534e");
-    dC(size * 0.3, size * 0.25, size * 0.16, "#57534e");
-    dC(size * 0.15, -size * 0.4, size * 0.1, "#57534e");
+    ctx.strokeStyle = icy ? "#2b6f88" : "#44403c"; ctx.lineWidth = 2; ctx.stroke();
+    const cr = icy ? "#5d97ad" : "#57534e";
+    dC(-size * 0.3, -size * 0.2, size * 0.22, cr);
+    dC(size * 0.3, size * 0.25, size * 0.16, cr);
+    dC(size * 0.15, -size * 0.4, size * 0.1, icy ? "#e0f7ff" : "#57534e");
     if (size > 25 && hp === 1) { dL(-size * 0.5, 0, size * 0.1, size * 0.1, "#292524", 2); dL(size * 0.1, size * 0.1, size * 0.3, -size * 0.4, "#292524", 2); }
     ctx.restore();
   }
@@ -1961,6 +2099,158 @@
     ctx.textBaseline = "alphabetic";
     const sp = (frame * 0.12) % (Math.PI * 2);
     dC(x + Math.cos(sp) * 22, dy + Math.sin(sp) * 18, 2, "#ffffff", 0.8);
+  }
+
+  // ===== MOTHERSHIP (end of level 7) =====
+  function drawMothership(ms) {
+    const x = ms.x - cameraX, y = ms.y;
+    ctx.save();
+    // tractor beam glow
+    ctx.globalAlpha = 0.1; ctx.fillStyle = "#a3e635";
+    ctx.beginPath(); ctx.moveTo(x - 40, y + 20); ctx.lineTo(x - 90, y + 140); ctx.lineTo(x + 90, y + 140); ctx.lineTo(x + 40, y + 20); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = ms.hitT > 0 ? "#ffffff" : "#a3e635"; ctx.shadowBlur = ms.hitT > 0 ? 30 : 18;
+    dE(x, y + 8, 118, 30, ms.hitT > 0 ? "#cbd5e1" : "#475569", "#1e293b", 3);
+    ctx.shadowBlur = 0;
+    dE(x, y + 4, 100, 14, "#64748b");
+    dE(x, y + 24, 70, 12, "#334155");
+    // big boss alien in the dome
+    dE(x, y - 22, 26, 22, "#ef4444", "#991b1b", 2);
+    dE(x - 9, y - 27, 7, 8, "#fde047"); dE(x + 9, y - 27, 7, 8, "#fde047");
+    dC(x - 9, y - 25, 3.2, "#1e1e1e"); dC(x + 9, y - 25, 3.2, "#1e1e1e");
+    dL(x - 17, y - 39, x - 4, y - 33, "#7f1d1d", 3); dL(x + 17, y - 39, x + 4, y - 33, "#7f1d1d", 3);
+    ctx.beginPath(); ctx.moveTo(x - 9, y - 10); ctx.quadraticCurveTo(x, y - 15, x + 9, y - 10); ctx.strokeStyle = "#7f1d1d"; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = "rgba(163,230,53,0.3)";
+    ctx.beginPath(); ctx.ellipse(x, y - 6, 44, 46, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(217,249,157,0.85)"; ctx.lineWidth = 2.5; ctx.stroke();
+    // blinking lights and cannons
+    for (let i = -4; i <= 4; i++) dC(x + i * 24, y + 12, 4.5, (Math.floor(frame / 7) + i) % 2 ? "#facc15" : "#f472b6");
+    dR(x - 122, y + 4, 26, 10, "#1e293b", 4); dC(x - 122, y + 9, 4, "#ef4444");
+    ctx.restore();
+  }
+  function drawMotherHP(ms) {
+    const hpW = 300, hpH = 16, y = 124;
+    ctx.save();
+    dR(GW/2 - hpW/2, y, hpW, hpH, "rgba(0,0,0,0.5)", 8);
+    const pct = Math.max(0, ms.hp / MOTHER_HP);
+    dR(GW/2 - hpW/2, y, hpW * pct, hpH, pct > 0.5 ? "#ef4444" : pct > 0.25 ? "#f97316" : "#fbbf24", 8);
+    ctx.fillStyle = "#fff"; ctx.font = "700 15px 'Fredoka', sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("🛸 ספינת-האם", GW/2, y - 6);
+    ctx.direction = "ltr"; ctx.font = "700 12px 'Fredoka', sans-serif"; ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,0.8)"; ctx.shadowBlur = 3;
+    ctx.fillText("❤️ " + Math.max(0, Math.round(pct * MOTHER_HP_SHOWN)) + " חיים", GW/2, y + hpH / 2 + 1);
+    ctx.restore();
+  }
+  function drawPortal(x, y) {
+    ctx.save();
+    for (let k = 0; k < 5; k++) {
+      const r = 70 - k * 12, a = frame * (0.03 + k * 0.012) * (k % 2 ? -1 : 1);
+      ctx.strokeStyle = k % 2 ? "rgba(167,139,250,0.85)" : "rgba(103,232,249,0.9)"; ctx.lineWidth = 6 - k * 0.6;
+      ctx.shadowColor = "#67e8f9"; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.ellipse(x, y, r * 0.75, r, 0, a, a + Math.PI * 1.5); ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, 40);
+    g.addColorStop(0, "rgba(255,255,255,0.95)"); g.addColorStop(1, "rgba(103,232,249,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 40, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "700 18px 'Fredoka', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 4;
+    ctx.fillText("!לאורנוס 🩵", x, y - 92 + Math.sin(frame * 0.1) * 4);
+    ctx.restore();
+  }
+
+  // ===== URANUS (level 8) =====
+  // The sky and the planet never change, so they are drawn once into a cached layer.
+  let uranusLayer = null, uranusLayerW = 0;
+  function buildUranusLayer() {
+    const c = document.createElement("canvas"); c.width = GW; c.height = GH;
+    const real = ctx; ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 0, GH);
+    g.addColorStop(0, "#021623"); g.addColorStop(0.55, "#06324a"); g.addColorStop(1, "#0b4a5e");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, GW, GH);
+    for (let i = 0; i < 90; i++) dC((i * 137.5) % GW, (i * 71.3) % GH, ((i * 13) % 3) * 0.5 + 0.5, "#ffffff", 0.25 + ((i * 7) % 5) / 10);
+    const px = GW * 0.7, py = 215, r = 135;
+    // rings stand upright because Uranus lies on its side
+    const ring = (front) => {
+      [{ rx: 34, ry: 250, a: 0.35, w: 3 }, { rx: 44, ry: 275, a: 0.22, w: 2 }, { rx: 26, ry: 225, a: 0.18, w: 2 }].forEach(R => {
+        ctx.strokeStyle = `rgba(224,250,255,${R.a})`; ctx.lineWidth = R.w;
+        ctx.beginPath(); ctx.ellipse(px, py, R.rx, R.ry, 0.12, front ? Math.PI / 2 : -Math.PI / 2, front ? Math.PI * 1.5 : Math.PI / 2); ctx.stroke();
+      });
+    };
+    ring(false);
+    const glow = ctx.createRadialGradient(px, py, r * 0.9, px, py, r * 1.45);
+    glow.addColorStop(0, "rgba(165,243,252,0.25)"); glow.addColorStop(1, "rgba(165,243,252,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(px, py, r * 1.45, 0, Math.PI * 2); ctx.fill();
+    const body = ctx.createRadialGradient(px - r * 0.35, py - r * 0.35, r * 0.1, px, py, r);
+    body.addColorStop(0, "#e0fbfc"); body.addColorStop(0.5, "#8ee3ea"); body.addColorStop(1, "#3a9fb3");
+    ctx.fillStyle = body; ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    // faint bands go up and down (the planet is tipped over)
+    ctx.save(); ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.clip();
+    for (let k = -3; k <= 3; k++) { ctx.fillStyle = k % 2 ? "rgba(255,255,255,0.07)" : "rgba(14,116,144,0.08)"; ctx.beginPath(); ctx.ellipse(px + k * 34, py, 14, r * 1.1, 0.12, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+    ring(true);
+    // small moons
+    dC(GW * 0.25, 120, 14, "#cbd5e1", 0.8); dC(GW * 0.25 - 4, 116, 10, "#e2e8f0", 0.6);
+    dC(GW * 0.45, 70, 7, "#94a3b8", 0.7);
+    ctx = real;
+    uranusLayer = c; uranusLayerW = GW;
+  }
+  function drawUranusSky() {
+    if (!uranusLayer || uranusLayerW !== GW) buildUranusLayer();
+    ctx.drawImage(uranusLayer, 0, 0);
+    stars.forEach(st => {
+      const sp = 0.5 + st.s * 0.6;
+      const sx = ((st.x * GW / 960 - cameraX * sp) % GW + GW) % GW;
+      const sy = st.y * GH / GROUND_Y;
+      ctx.globalAlpha = 0.35 + st.b * 0.45;
+      dL(sx, sy, sx + 3 + st.s * 9, sy, st.b > 0.5 ? "#a5f3fc" : "#ffffff", Math.max(1, st.s * 0.8));
+    });
+    ctx.globalAlpha = 1;
+  }
+  // An upright ring to fly through. Back half first, front half after the ship.
+  function drawGate(x, y, h, done, front) {
+    ctx.save();
+    const col = done ? "rgba(253,224,71,0.95)" : "rgba(165,243,252,0.95)";
+    ctx.strokeStyle = col; ctx.lineWidth = front ? 7 : 5;
+    ctx.shadowColor = done ? "#fde047" : "#22d3ee"; ctx.shadowBlur = 14;
+    if (!front) ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.ellipse(x, y, 20, h / 2, 0, front ? Math.PI / 2 : -Math.PI / 2, front ? Math.PI * 1.5 : Math.PI / 2); ctx.stroke();
+    if (front && !done) {
+      ctx.shadowBlur = 0; ctx.globalAlpha = 0.8 + 0.2 * Math.sin(frame * 0.15);
+      ctx.fillStyle = "#fff"; ctx.font = "700 14px 'Fredoka', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("✨+10", x, y - h / 2 - 10);
+    }
+    ctx.restore();
+  }
+  function drawIceCloud(x, y, s, ph) {
+    const dx = Math.sin(frame * 0.01 + ph) * 12;
+    ctx.save(); ctx.globalAlpha = 0.72;
+    dE(x + dx, y, 95 * s, 34 * s, "#cffafe");
+    dE(x + dx - 55 * s, y + 8 * s, 55 * s, 26 * s, "#a5f3fc");
+    dE(x + dx + 60 * s, y + 6 * s, 60 * s, 28 * s, "#bae6fd");
+    dE(x + dx + 10 * s, y - 16 * s, 50 * s, 26 * s, "#ecfeff");
+    ctx.restore();
+  }
+  function drawBoomerang(x, y, rot) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.shadowColor = "#fbbf24"; ctx.shadowBlur = 10;
+    ctx.strokeStyle = "#78350f"; ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.moveTo(-14, 10); ctx.lineTo(0, -4); ctx.lineTo(16, 8); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(-14, 10); ctx.lineTo(0, -4); ctx.lineTo(16, 8); ctx.stroke();
+    ctx.restore();
+  }
+  function drawBoomerangPickup(x, y) {
+    const dy = y + Math.sin(frame * 0.06) * 5;
+    ctx.shadowColor = "#fbbf24"; ctx.shadowBlur = 14;
+    dR(x - 15, dy - 15, 30, 30, "#78350f", 7);
+    dR(x - 12, dy - 12, 24, 24, "#d97706", 5);
+    ctx.shadowBlur = 0;
+    drawBoomerang(x, dy + 2, frame * 0.08);
+    const sp = (frame * 0.12) % (Math.PI * 2);
+    dC(x + Math.cos(sp) * 22, dy + Math.sin(sp) * 18, 2, "#fde68a", 0.8);
   }
 
   // Meteor drawing
@@ -2294,6 +2584,11 @@
     dR(GW/2 - hpW/2, 124, hpW * hpPct, hpH, hpCol, 8);
     ctx.fillStyle = "#fff"; ctx.font = "700 15px 'Fredoka', sans-serif";
     ctx.textAlign = "center"; ctx.fillText("👾 הרשע הגדול", GW/2, 118);
+    // life number, small, on the bar
+    ctx.save(); ctx.direction = "ltr"; ctx.font = "700 12px 'Fredoka', sans-serif"; ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,0.8)"; ctx.shadowBlur = 3; ctx.fillStyle = "#fff";
+    ctx.fillText("❤️ " + Math.max(0, Math.round(boss.hp / FINAL_BOSS_HP * BOSS_HP_SHOWN)) + " חיים", GW/2, 124 + hpH / 2 + 1);
+    ctx.restore();
   }
 
   function drawVictoryScreen() {
@@ -2372,7 +2667,7 @@
     return a;
   }
   function touchWho(x, y, dx, dy) {
-    if (level === 7) { dx = Math.max(dx, 44); dy = Math.min(dy, 30); }
+    if (FLY()) { dx = Math.max(dx, 44); dy = Math.min(dy, 30); }
     for (const pl of activePlayers()) if (Math.abs(pl.x - x) < dx && Math.abs(pl.y - y) < dy) return pl;
     return null;
   }
@@ -2383,7 +2678,7 @@
     if (player.down && player2.down) gameOverPending = true;
   }
   function hurtPlayer(pl) {
-    if (isInv(pl)) return false;
+    if (isInv(pl) || timeStopTimer > 0) return false; // frozen enemies can't hurt
     explosions.push({ x: pl.x - cameraX, y: pl.y, sf: frame });
     hitFlashTimer = 60;
     if (pl === player) { lives--; invincibleTimer = 90; if (lives <= 0) knockOut(pl); }
@@ -2409,13 +2704,14 @@
   }
   function movePlayer(p, c) {
     if (p.flash > 0) p.flash--;
-    if (level === 7) {
+    if (FLY()) {
       // Flying: free up/down/left/right while the screen keeps moving forward
       const sp = 5;
+      const flipped = level === 8 && flipAmt > 0.5; // upside down: keep ⬆ moving up on the screen
       if (c.left) p.x -= sp;
       if (c.right) p.x += sp;
-      if (c.jump) p.y -= sp;
-      if (c.down) p.y += sp;
+      if (c.jump) p.y += flipped ? sp : -sp;
+      if (c.down) p.y += flipped ? -sp : sp;
       p.x += SHIP_SCROLL; p.right = true; p.ground = false; p.vy = 0;
       p.y = Math.max(95, Math.min(GH - 110, p.y));
       p.x = Math.max(cameraX + 60, Math.min(cameraX + GW * 0.75, p.x));
@@ -2464,12 +2760,12 @@
     // after a hit the character (or ship) itself blinks
     ctx.save();
     if (inv > 0 && Math.floor(frame / 4) % 2 === 0) ctx.globalAlpha = 0.35;
-    if (level === 7) drawShip(sx, pl.y, pal, pl.flash, false);
+    if (FLY()) drawShip(sx, pl.y, pal, pl.flash, false);
     else drawAlien(sx, pl.y, pl.right, !pl.ground, pal, pl.flash);
     ctx.restore();
     if (twoPlayer) {
       ctx.save();
-      if (level === 7) ctx.translate(-52, 54); // badge sits by the ship's tail
+      if (FLY()) ctx.translate(-52, 54); // badge sits by the ship's tail
       ctx.fillStyle = pal ? "#2563eb" : "#16a34a";
       ctx.beginPath(); ctx.arc(sx, pl.y - 76, 11, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
@@ -2501,7 +2797,7 @@
     // Movement for each player
     if (!player.down) movePlayer(player, { left: keys["ArrowLeft"], right: keys["ArrowRight"], jump: keys["ArrowUp"], down: keys["ArrowDown"] });
     if (player2 && !player2.down) movePlayer(player2, { left: keys["KeyA"], right: keys["KeyD"], jump: keys["KeyW"], down: keys["KeyS"] });
-    if (isMobile && btnDown.style.display !== (level === 7 ? "flex" : "none")) btnDown.style.display = level === 7 ? "flex" : "none";
+    if (isMobile && btnDown.style.display !== (FLY() ? "flex" : "none")) btnDown.style.display = FLY() ? "flex" : "none";
     updateDownPlayers();
 
     // Spawn new platforms ahead as player moves
@@ -2515,7 +2811,7 @@
     // Camera smooth follow
     const leader = (player2 && !player2.down && (player.down || player2.x > player.x)) ? player2 : player;
     const targetCam = leader.x - GW * 0.35;
-    if (level === 7) cameraX += SHIP_SCROLL; // the ship keeps flying
+    if (FLY()) cameraX += SHIP_SCROLL; // the ship keeps flying
     else cameraX += (targetCam - cameraX) * 0.1;
     if (player2) [player, player2].forEach(pl => {
       if (pl.down) return;
@@ -2540,7 +2836,7 @@
       if (l.homing) {
         l.life--;
         let tgt = null, bd = 1e9;
-        const cands = finalBoss ? enemies.concat([finalBoss]) : enemies;
+        const cands = enemies.concat(finalBoss ? [finalBoss] : [], mothership ? [mothership] : []);
         cands.forEach(e => { const d = Math.hypot(e.x - l.x, e.y - l.y); if (d < bd && (e.x - l.x) * l.dir > -60) { bd = d; tgt = e; } });
         if (tgt) {
           const want = Math.atan2(tgt.y - l.y, tgt.x - l.x), cur = Math.atan2(l.vy, l.vx);
@@ -2551,19 +2847,34 @@
           l.vx = Math.cos(na) * 8.5; l.vy = Math.sin(na) * 8.5;
         }
         l.x += l.vx; l.y += l.vy;
-        if (level === 7) l.x += SHIP_SCROLL;
+        if (FLY()) l.x += SHIP_SCROLL;
         const hsx = l.x - cameraX;
         return l.life > 0 && hsx > -60 && hsx < GW + 60 && l.y > -40 && l.y < GH + 40;
+      }
+      if (l.boom) {
+        l.t++; l.rot += 0.45;
+        const o = l.owner;
+        if (l.t < 38) l.vx -= 0.3 * l.dir; // slows down on the way out
+        else {
+          if (!l.back) { l.back = true; l.hits = []; } // can hit the same enemies again on the way back
+          const dx = o.x - l.x, dy = (o.y - 8) - l.y, d = Math.hypot(dx, dy) || 1;
+          l.vx += dx / d * 0.9; l.vy += dy / d * 0.9;
+          const sp = Math.hypot(l.vx, l.vy); if (sp > 13) { l.vx *= 13 / sp; l.vy *= 13 / sp; }
+          if (d < 34 || o.down) return false; // caught
+        }
+        l.x += l.vx; l.y += l.vy;
+        if (FLY()) l.x += SHIP_SCROLL;
+        return l.t < 220;
       }
       if (l.grenade) {
         l.x += l.vx; l.vy += l.grav; l.y += l.vy;
         // Grenade explodes on ground — area damage (in space: after a short flight)
-        if (l.y >= GROUND_Y - 5 || (level === 7 && ++l.life > 40)) {
+        if (l.y >= GROUND_Y - 5 || (FLY() && ++l.life > 40)) {
           // Area explosion — kill all enemies within radius
           for (let i = enemies.length - 1; i >= 0; i--) {
             if (Math.abs(enemies[i].x - l.x) < 80 && Math.abs(enemies[i].y - l.y) < 60) {
               const pts = enemies[i].boss ? 10 : 5;
-              score += pts;
+              score += pts; addPower(enemies[i].boss ? 20 : 8);
               explosions.push({ x: enemies[i].x - cameraX, y: enemies[i].y, sf: frame, big: enemies[i].boss });
               enemies.splice(i, 1);
             }
@@ -2593,12 +2904,12 @@
     } else {
       spawnRate = 72; // level 6 — Saturn's ring
     }
-    spawnTimer++;
-    if (level === 7) {
+    if (timeStopTimer <= 0) spawnTimer++;
+    if (FLY()) {
       // Space: UFOs come from ahead, asteroids drift by
-      if (spawnTimer >= 150 && !levelTransition) { spawnTimer = 0; spawnSpaceFoe(cameraX + GW + 50); }
-      rockTimer++;
-      if (rockTimer >= 200 && !levelTransition) { rockTimer = 0; spawnRock(cameraX + GW + 50); }
+      if (spawnTimer >= 150 && !levelTransition && !mothership && !portal) { spawnTimer = 0; spawnSpaceFoe(cameraX + GW + 50); }
+      if (timeStopTimer <= 0) rockTimer++;
+      if (rockTimer >= 200 && !levelTransition && !mothership && !portal) { rockTimer = 0; spawnRock(cameraX + GW + 50); }
     } else if (spawnTimer >= spawnRate * 1.4 && !finalBossActive) {
       spawnTimer = 0;
       const fromR = Math.random() > 0.5;
@@ -2621,7 +2932,7 @@
     while (nextEnemyX < cameraX + GW + 60) {
       if (!finalBossActive && !levelTransition) {
         const ex = Math.max(nextEnemyX, cameraX + GW + 40);
-        if (level === 7) { spawnSpaceFoe(ex); nextEnemyX += 650 + Math.random() * 300; continue; }
+        if (FLY()) { if (!mothership && !portal) spawnSpaceFoe(ex); nextEnemyX += 650 + Math.random() * 300; continue; }
         const espd = -(0.9 + Math.random() * 0.8 + Math.min(level * 0.15, 0.6));
         enemies.push({ x: ex, y: GROUND_Y - 4, speed: espd, ci: Math.floor(Math.random()*3), v: Math.floor(Math.random()*2) });
       }
@@ -2649,7 +2960,7 @@
     });
 
     // Buddy alien spawning — spawns every ~900 frames if no active buddy/shield
-    if (level !== 7 && shieldTimer <= 0 && !buddy && frame % 900 === 0 && Math.random() < 0.5 && buddyAliens.length < 1) {
+    if (!FLY() && shieldTimer <= 0 && !buddy && frame % 900 === 0 && Math.random() < 0.5 && buddyAliens.length < 1) {
       buddyAliens.push({
         x: cameraX + GW * 0.6 + Math.random() * GW * 0.3,
         y: GROUND_Y - 10
@@ -2681,7 +2992,9 @@
     }
 
     // Move enemies
+    const frozen = timeStopTimer > 0;
     enemies = enemies.filter(e => {
+      if (frozen) { const fx = e.x - cameraX; return fx > -120 && fx < GW + 120; } // time stopped — nobody moves
       // Boss behavior — stops to shoot
       if (e.boss) {
         e.shootTimer = (e.shootTimer || 0) + 1;
@@ -2714,7 +3027,7 @@
     });
 
     // Boss spawning (level 3+) — first one appears quickly
-    if (level >= 3 && level !== 7 && !finalBossActive) {
+    if (level >= 3 && !FLY() && !finalBossActive) {
       bossSpawnTimer++;
       const bossRate = bossSpawnTimer < 120 ? 120 : 350;
       if (bossSpawnTimer >= bossRate) {
@@ -2740,12 +3053,12 @@
       // Move toward player — close enough to fight
       const targetX = (activePlayers()[0] || player).x + 180;
       const dx = targetX - finalBoss.x;
-      finalBoss.x += dx * 0.03; // faster approach
+      if (!frozen) finalBoss.x += dx * 0.03; // faster approach
       // Keep boss on screen
       if (finalBoss.x - cameraX > GW - 60) finalBoss.x = cameraX + GW - 60;
       if (finalBoss.x - cameraX < 60) finalBoss.x = cameraX + 60;
       // Shoot projectiles — faster in later phases
-      finalBoss.shootTimer++;
+      if (!frozen) finalBoss.shootTimer++;
       const shootRate = finalBoss.hp <= FINAL_BOSS_HP * 0.4 ? 40 : finalBoss.hp <= FINAL_BOSS_HP * 0.7 ? 60 : 80;
       if (finalBoss.shootTimer >= shootRate) {
         finalBoss.shootTimer = 0;
@@ -2763,8 +3076,8 @@
       lasers = lasers.filter(l => {
         if (!finalBoss) return true;
         if (Math.abs(l.x - finalBoss.x) < 45 && Math.abs(l.y - finalBoss.y) < 55) {
-          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : l.ice ? 2 : 1;
-          finalBoss.hp -= dmg;
+          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom) ? 2 : 1;
+          finalBoss.hp -= dmg; addPower(3);
           explosions.push({ x: finalBoss.x - cameraX + (Math.random()-0.5)*30, y: finalBoss.y - 20 + (Math.random()-0.5)*30, sf: frame });
           if (finalBoss.hp <= 0) {
             explosions.push({ x: finalBoss.x - cameraX, y: finalBoss.y, sf: frame, big: true });
@@ -2789,9 +3102,11 @@
 
     // Enemy projectiles movement
     enemyProjectiles = enemyProjectiles.filter(ep => {
-      ep.x += ep.vx;
-      ep.y += ep.vy;
-      if (level !== 7) ep.vy += 0.06; // slight gravity arc (none in space)
+      if (!frozen) {
+        ep.x += ep.vx;
+        ep.y += ep.vy;
+        if (!FLY()) ep.vy += 0.06;
+      } // slight gravity arc (none in space)
       const sx = ep.x - cameraX;
       return sx > -40 && sx < GW + 40 && ep.y < GH;
     });
@@ -2848,8 +3163,105 @@
       if (shipPickup.x < cameraX + 80) shipPickup.x = cameraX + GW * 0.7; // never left behind
       if (touchWho(shipPickup.x, shipPickup.y - 20, 50, 60)) boardShip();
     }
+    // ===== Level 7 ending: the mothership =====
+    if (level === 7 && !mothership && !portal && !levelTransition && coinsCollected >= shipStartCoins + SHIP_COINS) {
+      mothership = { x: cameraX + GW + 220, y: GH / 2 - 30, hp: MOTHER_HP, shootTimer: 0, spawnTimer: 0, hitT: 0 };
+      enemyProjectiles = [];
+      toast("🛸 !ספינת-האם מגיעה", "#fca5a5");
+    }
+    if (mothership) {
+      const ms = mothership, msFrozen = timeStopTimer > 0;
+      if (ms.hitT > 0) ms.hitT--;
+      if (!msFrozen) {
+        ms.x += (cameraX + GW - 175 - ms.x) * 0.05 + SHIP_SCROLL * 0.95;
+        ms.y = GH / 2 - 40 + Math.sin(frame * 0.02) * 75;
+        if (ms.x - cameraX < GW - 60) {
+          ms.shootTimer++;
+          const rate = ms.hp <= MOTHER_HP / 2 ? 105 : 140;
+          if (ms.shootTimer >= rate) {
+            ms.shootTimer = 0;
+            const t = activePlayers()[0] || player;
+            const a0 = Math.atan2(t.y - ms.y, t.x - (ms.x - 90));
+            [-0.28, 0, 0.28].forEach(da => enemyProjectiles.push({ x: ms.x - 90, y: ms.y + 10, vx: Math.cos(a0 + da) * 3 + SHIP_SCROLL * 0.5, vy: Math.sin(a0 + da) * 3 }));
+          }
+          ms.spawnTimer++;
+          if (ms.spawnTimer >= 260 && enemies.filter(e => e.ufo).length < 3) {
+            ms.spawnTimer = 0;
+            enemies.push({ x: ms.x - 40, y: ms.y + 40, baseY: ms.y + 40, phase: Math.random() * 6, speed: -(1.6 + Math.random() * 0.6), ufo: true, shootTimer: 60, ci: 0, v: 0 });
+          }
+        }
+      }
+      lasers = lasers.filter(l => {
+        if (!mothership) return true;
+        if (Math.abs(l.x - ms.x) < 112 && Math.abs(l.y - ms.y) < 46) {
+          ms.hp -= l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom) ? 2 : 1;
+          ms.hitT = 6; addPower(3);
+          explosions.push({ x: l.x - cameraX, y: l.y, sf: frame });
+          if (ms.hp <= 0) {
+            for (let k = 0; k < 6; k++) explosions.push({ x: ms.x - cameraX + (Math.random() - 0.5) * 200, y: ms.y + (Math.random() - 0.5) * 70, sf: frame - k * 3, big: true });
+            score += MOTHER_BONUS;
+            toast("🎉 !ניצחת את ספינת-האם ‎+" + MOTHER_BONUS, "#4ade80");
+            toast("🩵 !השער לאורנוס נפתח", "#a5f3fc");
+            mothership = null; enemies = []; enemyProjectiles = [];
+            portal = { x: cameraX + GW * 0.9, y: GH / 2 - 20 };
+          }
+          return false;
+        }
+        return true;
+      });
+      if (mothership) { const who = touchWho(ms.x, ms.y, 110, 40); if (who) hurtPlayer(who); }
+    }
+    if (portal) {
+      if (portal.x < cameraX + 120) portal.x = cameraX + GW * 0.85; // never left behind
+      if (touchWho(portal.x, portal.y, 60, 75)) goUranus();
+    }
+    // ===== Level 8: Uranus =====
+    if (level === 8) {
+      // rings standing upright — fly through them for a bonus
+      while (nextGateX < cameraX + GW + 200) {
+        gates.push({ x: nextGateX, y: 160 + Math.random() * (GH - 340), h: 160, done: false });
+        nextGateX += 850 + Math.random() * 450;
+      }
+      gates = gates.filter(g => g.x > cameraX - 150);
+      gates.forEach(g => {
+        if (g.done) return;
+        for (const pl of activePlayers()) {
+          if (Math.abs(pl.x - g.x) < 22 && Math.abs(pl.y - g.y) < g.h / 2 - 14) {
+            g.done = true; score += 10; coinsCollected += 10;
+            toast("✨ ‎+10 !עברת בטבעת", "#a5f3fc");
+            explosions.push({ x: g.x - cameraX, y: g.y - 40, sf: frame }, { x: g.x - cameraX, y: g.y + 40, sf: frame });
+            break;
+          }
+        }
+      });
+      // icy clouds that enemies can hide behind
+      while (nextCloudX < cameraX + GW + 300) {
+        iceClouds.push({ x: nextCloudX, y: 110 + Math.random() * (GH - 260), s: 0.8 + Math.random() * 0.6, ph: Math.random() * 6 });
+        nextCloudX += 520 + Math.random() * 420;
+      }
+      iceClouds = iceClouds.filter(c => c.x > cameraX - 250);
+      // every now and then the whole world flips upside down
+      if (!levelTransition) {
+        flipTimer--;
+        if (flipTimer === 120 && flipTarget === 0) toast("🙃 !עוד רגע הכל מתהפך", "#fde047");
+        if (flipTimer <= 0) {
+          if (flipTarget === 0) { flipTarget = 1; flipTimer = 480; }        // 8 seconds upside down
+          else { flipTarget = 0; flipTimer = 1300; toast("🙂 !חזרנו", "#a5f3fc"); }
+        }
+      }
+      flipAmt += Math.max(-0.025, Math.min(0.025, flipTarget - flipAmt));
+      // boomerang pickup
+      if (!hasBoomerang && boomerangPickups.length < 1 && frame % 300 === 0) boomerangPickups.push({ x: cameraX + GW + 40, y: 120 + Math.random() * (GH - 260) });
+    } else if (flipAmt > 0) { flipAmt = 0; flipTarget = 0; }
+    boomerangPickups = boomerangPickups.filter(bp => {
+      if (touchWho(bp.x, bp.y, 30, 40)) {
+        hasBoomerang = true; rebuildWeaponList(); currentWeapon = availableWeapons.indexOf("boomerang");
+        toast("🪃 !בומרנג — זורקים והוא חוזר", "#fcd34d"); return false;
+      }
+      return bp.x > cameraX - 200;
+    });
     // Level 7: homing missile pickup
-    if (level === 7 && !hasHoming && homingPickups.length < 1 && frame % 300 === 0) {
+    if (FLY() && !hasHoming && homingPickups.length < 1 && frame % 300 === 0) {
       homingPickups.push({ x: cameraX + GW + 40, y: 120 + Math.random() * (GH - 260) });
     }
     homingPickups = homingPickups.filter(hp => {
@@ -2866,7 +3278,7 @@
     });
 
     // Meteors (level 5+) — fall from sky
-    if (level === 5 && frame % 90 === 0 && !finalBossActive) {
+    if (level === 5 && frame % 90 === 0 && !finalBossActive && !frozen) {
       meteors.push({
         x: cameraX + 50 + Math.random() * (GW - 100),
         y: -30,
@@ -2876,7 +3288,7 @@
       });
     }
     meteors = meteors.filter(m => {
-      m.x += m.vx; m.y += m.vy;
+      if (!frozen) { m.x += m.vx; m.y += m.vy; }
       if (m.y > GH + 30) return false;
       // Hit ground — explode
       if (m.y >= GROUND_Y - 5) {
@@ -2936,21 +3348,21 @@
       enemies = enemies.filter(e => {
         const hitDist = e.boss ? 30 : e.rock ? e.size + 6 : e.ufo ? 32 : 24;
         const hitDistY = e.boss ? 50 : e.rock ? e.size + 6 : 30;
-        if (l.ice && l.hits.includes(e)) return true;
+        if ((l.ice || l.boom) && l.hits.includes(e)) return true;
         if (Math.abs(l.x - e.x) < hitDist && Math.abs(l.y - e.y) < hitDistY) {
           hit = true;
-          if (l.ice) l.hits.push(e);
+          if (l.ice || l.boom) l.hits.push(e);
           if (e.boss) {
             // Rocket kills boss instantly
             if (l.rocket) {
-              score += 10;
+              score += 10; addPower(20);
               explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true });
               return false; // boss dead
             }
             // Normal/powered laser: reduce HP (ice hits harder)
-            e.hp -= l.ice ? 2 : 1;
+            e.hp -= (l.ice || l.boom) ? 2 : 1;
             if (e.hp <= 0) {
-              score += 10;
+              score += 10; addPower(20);
               explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true });
               return false;
             }
@@ -2958,20 +3370,20 @@
             return true;
           } else if (e.hp > 1) {
             // Big asteroid — needs two hits (strong weapons break it at once)
-            e.hp -= (l.rocket || l.homing || l.ice || l.grenade) ? 2 : 1;
+            e.hp -= (l.rocket || l.homing || l.ice || l.grenade || l.boom) ? 2 : 1;
             explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
-            if (e.hp <= 0) { score += 8; explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true }); return false; }
+            if (e.hp <= 0) { score += 8; addPower(8); explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true }); return false; }
             return true;
           } else {
             // Normal enemy
-            score += e.rock ? 4 : 5;
+            score += e.rock ? 4 : 5; addPower(8);
             explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
             return false;
           }
         }
         return true;
       });
-      return l.ice ? true : !hit;
+      return (l.ice || l.boom) ? true : !hit;
     });
 
     // Player-coin — check against player center body
@@ -3009,13 +3421,39 @@
       const who = touchWho(e.x, e.y, 28, 36);
       if (!who) continue;
       if (shieldTimer > 0) {
-        score += 3;
+        score += 3; addPower(4);
         explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
         enemies.splice(i, 1);
       } else if (hurtPlayer(who)) {
         enemies.splice(i, 1);
       }
     }
+
+    // Time stop countdown
+    if (timeStopTimer > 0) timeStopTimer--;
+    if (isMobile) { const op = timePower >= 100 && timeStopTimer <= 0 ? "1" : "0.35"; if (btnTime.style.opacity !== op) btnTime.style.opacity = op; }
+
+    // Smart potion — appears to help when someone is down to 2 hearts or less
+    if (potionCooldown > 0) potionCooldown--;
+    const lowLife = (!player.down && lives <= 2) || (player2 && !player2.down && player2.lives <= 2);
+    if (lowLife && potions.length === 0 && potionCooldown <= 0 && !levelTransition) {
+      const py = FLY() ? Math.max(120, Math.min(GH - 140, leader.y)) : GROUND_Y - 45;
+      potions.push({ x: cameraX + GW * (FLY() ? 0.95 : 0.7), y: py });
+      potionCooldown = POTION_COOLDOWN;
+      toast("🧪 !שיקוי בדרך", "#f9a8d4");
+    }
+    potions = potions.filter(po => {
+      const who = touchWho(po.x, po.y, 30, 40);
+      if (who) {
+        if (who === player) lives = Math.min(MAX_LIVES, Math.max(lives, Math.min(5, lives + 2)));
+        else who.lives = Math.min(MAX_LIVES, Math.max(who.lives, Math.min(5, who.lives + 2)));
+        timePower = 100; potionCooldown = POTION_COOLDOWN;
+        toast("🧪 !שיקוי: ‎+2 ❤️ ועצירת זמן מוכנה", "#f9a8d4");
+        explosions.push({ x: po.x - cameraX, y: po.y, sf: frame });
+        return false;
+      }
+      return po.x > cameraX - 200;
+    });
 
     // Invincible timer countdown
     if (invincibleTimer > 0) invincibleTimer--;
@@ -3027,12 +3465,17 @@
     explosions = explosions.filter(e => (frame - e.sf) < (e.big ? 35 : 20));
 
     // === RENDER ===
+    // On Uranus the whole world can flip upside down (the HUD stays put)
+    ctx.save();
+    if (flipAmt > 0.001) { ctx.translate(0, GH / 2); ctx.scale(1, Math.cos(flipAmt * Math.PI)); ctx.translate(0, -GH / 2); }
     if (level === 1) {
       drawSky(); drawSun();
       clouds.forEach(c => drawCloud(c.x, c.y, c.s));
       drawHills();
       TREE_DEFS.forEach(t => drawTree(wrapX(t.o, 0.7), t.v));
       drawGround();
+    } else if (level === 8) {
+      drawUranusSky();
     } else if (level === 7) {
       drawWarpSky();
     } else if (level === 6) {
@@ -3055,6 +3498,7 @@
         else drawPlatformCloud(sx, pl.y, pl.w);
       }
     });
+    if (level === 8) gates.forEach(g => { const sx = g.x - cameraX; if (sx > -60 && sx < GW + 60) drawGate(sx, g.y, g.h, g.done, false); });
     coins.forEach(c => drawCoin(c.x - cameraX, c.y, c.type));
     powerups.forEach(pw => { const sx=pw.x-cameraX; if(sx>-40&&sx<GW+40) drawPowerup(sx, pw.y, pw.bobPhase); });
     buddyAliens.forEach(ba => { const sx=ba.x-cameraX; if(sx>-40&&sx<GW+40) drawBuddyPickup(sx, ba.y); });
@@ -3063,6 +3507,9 @@
     coinMultPickups.forEach(cm => { const sx=cm.x-cameraX; if(sx>-40&&sx<GW+40) drawCoinMultPickup(sx, cm.y); });
     // Grenade pickups
     if (shipPickup) drawShipPickup(shipPickup);
+    potions.forEach(po => { const sx = po.x - cameraX; if (sx > -40 && sx < GW + 40) drawPotion(sx, po.y); });
+    boomerangPickups.forEach(bp => { const sx = bp.x - cameraX; if (sx > -40 && sx < GW + 40) drawBoomerangPickup(sx, bp.y); });
+    if (portal) drawPortal(portal.x - cameraX, portal.y);
     homingPickups.forEach(hp => { const sx=hp.x-cameraX; if(sx>-40&&sx<GW+40) drawHomingPickup(sx, hp.y); });
     icePickups.forEach(ip => { const sx=ip.x-cameraX; if(sx>-40&&sx<GW+40) drawIcePickup(sx, ip.y); });
     grenadePickups.forEach(gp => { const sx=gp.x-cameraX; if(sx>-40&&sx<GW+40) drawGrenadePickup(sx, gp.y); });
@@ -3079,10 +3526,13 @@
       else if (level === 4) drawSpaceEnemy(sx, e.y, e.v);
       else drawEnemy(sx, e.y, e.ci, e.v);
     });
+    if (mothership) drawMothership(mothership);
+    if (level === 8) iceClouds.forEach(c => { const sx = c.x - cameraX; if (sx > -200 && sx < GW + 200) drawIceCloud(sx, c.y, c.s, c.ph); });
     enemyProjectiles.forEach(ep => { const sx=ep.x-cameraX; drawEnemyProjectile(sx, ep.y); });
     lasers.forEach(l => {
       const sx = l.x - cameraX;
-      if (l.homing) drawHomingMissile(sx, l.y, l.vx, l.vy);
+      if (l.boom) drawBoomerang(sx, l.y, l.rot);
+      else if (l.homing) drawHomingMissile(sx, l.y, l.vx, l.vy);
       else if (l.rocket) drawRocket(sx, l.y, l.dir);
       else if (l.grenade) drawGrenadeProjectile(sx, l.y, l.dir);
       else if (l.ice) drawIceBeam(sx, l.y, l.dir);
@@ -3101,15 +3551,21 @@
     if (buddy) drawBuddyAlien(buddy.x - cameraX, buddy.y, p.right);
     // Final boss
     if (finalBossActive && finalBoss) drawFinalBoss(finalBoss);
+    if (level === 8) gates.forEach(g => { const sx = g.x - cameraX; if (sx > -60 && sx < GW + 60) drawGate(sx, g.y, g.h, g.done, true); });
+    ctx.restore(); // end of the (possibly flipped) world
+    if (mothership) drawMotherHP(mothership);
+    drawTimeFreeze();
     drawWeaponHotbar();
     drawScoreHUD();
     drawShieldIndicator();
     drawCoinMultIndicator();
     drawLevelIndicator();
+    drawTimeHUD();
     drawShopButton();
     drawPauseButton();
     drawHeartsHUD();
     drawProgressBar();
+    drawToasts();
     // Level transition overlay
     if (levelTransition) drawLevelTransition();
 
