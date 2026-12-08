@@ -75,6 +75,8 @@
     padding: 14px 44px; cursor: pointer; transition: transform 0.15s; outline: none;
   }
   .game-btn:hover { transform: scale(1.1); }
+  .jump-btn { font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 1.1rem; color: #fff; background: linear-gradient(180deg,#38bdf8,#0284c7); border: 3px solid #075985; border-radius: 12px; padding: 6px 16px; cursor: pointer; box-shadow: 0 4px 0 #075985; }
+  .jump-btn:active { transform: scale(0.95); }
   .game-btn:active { transform: scale(0.95); }
   .btn-green {
     background: linear-gradient(180deg, #4ade80 0%, #22c55e 100%); border-color: #15803d;
@@ -179,6 +181,12 @@
     <div style="display:flex;gap:16px;flex-wrap:wrap;justify-content:center">
       <button class="game-btn btn-green" id="start-btn">▶ שחקן אחד</button>
       <button class="game-btn btn-purple" id="start2-btn">👫 שני שחקנים</button>
+    </div>
+    <div id="jump-row" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;margin-top:16px;font-family:'Fredoka',sans-serif;font-weight:700;color:#166534;">
+      <span>קפוץ לשלב:</span>
+      <button class="jump-btn" data-lv="6">🪐 6</button>
+      <button class="jump-btn" data-lv="7">🛸 7</button>
+      <button class="jump-btn" data-lv="8">🩵 8</button>
     </div>
     <div class="bottom-controls" style="flex-direction:column;align-items:center;gap:6px;color:#166534;font-weight:600">
       <span>🟢 שחקן 1: חצים ←→ ↑ · רווח לירייה</span>
@@ -556,6 +564,20 @@
   start2Btn.onclick = () => { twoPlayer = true; initState(); showScreen("playing"); gameLoop(); };
   retryBtn.onclick = () => { continueGame(); showScreen("playing"); gameLoop(); };
   restartBtn.onclick = () => { initState(); showScreen("playing"); gameLoop(); };
+
+  // Jump straight to a later level, with the weapons Davidi would have collected by then
+  function startAtLevel(n) {
+    twoPlayer = false; initState();
+    weaponLevel = 1; hasRocket = true; hasGrenade = true; hasIce = true;
+    if (n >= 8) hasHoming = true;
+    showScreen("playing");
+    level = 5; continueToRing();
+    if (n >= 7) boardShip();
+    if (n >= 8) goUranus();
+    rebuildWeaponList();
+    gameLoop();
+  }
+  document.querySelectorAll(".jump-btn").forEach(b => b.onclick = () => startAtLevel(parseInt(b.dataset.lv)));
 
   function continueGame() {
     const keepScore = score;
