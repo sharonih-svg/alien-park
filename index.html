@@ -187,6 +187,7 @@
       <button class="jump-btn" data-lv="6">🪐 6</button>
       <button class="jump-btn" data-lv="7">🛸 7</button>
       <button class="jump-btn" data-lv="8">🩵 8</button>
+      <button class="jump-btn" data-lv="9">🔵 9</button>
     </div>
     <div class="bottom-controls" style="flex-direction:column;align-items:center;gap:6px;color:#166534;font-weight:600">
       <span>🟢 שחקן 1: חצים ←→ ↑ · רווח לירייה</span>
@@ -311,7 +312,13 @@
     timePower = 0; timeStopTimer = TIME_STOP_FRAMES;
     toast("⏱️ !הזמן עצר", "#7dd3fc");
   }
-  const FLY = () => level >= 7; // levels 7+ are flown in the spaceship
+  const FLY = () => level === 7 || level === 8; // levels 7-8 are flown in the spaceship
+  // End of level 8: fly to Neptune. Level 9: slippery ice run on Neptune
+  let uranusStartCoins = 0, neptuneT = 0;
+  let icicles = [], icicleTimer = 0, diamondTimer = 0, windForce = 0, windTarget = 0, windTimer = 0, windDirNext = -1, parkedShip = null;
+  let hasWind = false, windPickups = [];
+  const URANUS_COINS = 300;   // coins on Uranus before Neptune shows up
+  const NEPTUNE_FLY = 360;    // frames of flying toward Neptune
   // Level 7 ends with the mothership; level 8 is Uranus
   let shipStartCoins = 0, mothership = null, portal = null;
   let gates = [], nextGateX = 0, iceClouds = [], nextCloudX = 0;
@@ -359,6 +366,8 @@
     timePower = 0; timeStopTimer = 0; potions = []; potionCooldown = 0; toasts = [];
     shipStartCoins = 0; mothership = null; portal = null; gates = []; iceClouds = []; nextGateX = 0; nextCloudX = 0;
     flipAmt = 0; flipTarget = 0; flipTimer = 0; hasBoomerang = false; boomerangPickups = [];
+    uranusStartCoins = 0; neptuneT = 0; icicles = []; icicleTimer = 0; diamondTimer = 0;
+    windForce = 0; windTarget = 0; windTimer = 0; parkedShip = null; hasWind = false; windPickups = [];
     finalBoss = null;
     finalBossActive = false;
     victoryScreen = false;
@@ -526,7 +535,7 @@
 
   // ===== LEVEL 8: through the portal to Uranus =====
   function goUranus() {
-    portal = null; mothership = null;
+    portal = null; mothership = null; uranusStartCoins = coinsCollected; neptuneT = 0;
     level = 8;
     levelTransition = true; transitionFrame = 0;
     enemies = []; enemyProjectiles = []; coins = [];
@@ -535,6 +544,22 @@
     flipAmt = 0; flipTarget = 0; flipTimer = 1100; // first flip after ~18 seconds
     invincibleTimer = 150;
     if (!hasBoomerang) boomerangPickups.push({ x: cameraX + GW * 0.9, y: GH / 2 - 40 });
+  }
+
+  // ===== LEVEL 9: Davidi leaves the ship and slides onto Neptune's ice =====
+  function goNeptune() {
+    neptuneT = 0; flipAmt = 0; flipTarget = 0;
+    level = 9;
+    levelTransition = true; transitionFrame = 0;
+    enemies = []; enemyProjectiles = []; coins = []; gates = []; iceClouds = []; icicles = [];
+    boomerangPickups = []; homingPickups = [];
+    platforms = []; nextPlatX = cameraX + GW + 200;
+    nextCoinX = cameraX + GW * 0.6; nextEnemyX = cameraX + GW + 500;
+    icicleTimer = -200; diamondTimer = 0; windForce = 0; windTarget = 0; windTimer = 1100;
+    [player, player2].forEach((pl, i) => { if (pl) { pl.x = cameraX + 260 - i * 70; pl.y = 150; pl.vy = 0; pl.vx = 9; pl.right = true; pl.ground = false; } });
+    parkedShip = { x: cameraX + 120, y: GROUND_Y + 12 };
+    invincibleTimer = 180;
+    if (!hasWind) windPickups.push({ x: cameraX + GW * 0.85, y: GROUND_Y - 50 });
   }
 
   function fitCanvas() {
@@ -567,6 +592,7 @@
 
   // Jump straight to a later level, with the weapons Davidi would have collected by then
   function startAtLevel(n) {
+    const jumpTo9 = n >= 9;
     twoPlayer = false; initState();
     weaponLevel = 1; hasRocket = true; hasGrenade = true; hasIce = true;
     if (n >= 8) hasHoming = true;
@@ -574,6 +600,7 @@
     level = 5; continueToRing();
     if (n >= 7) boardShip();
     if (n >= 8) goUranus();
+    if (jumpTo9) { hasBoomerang = true; goNeptune(); }
     rebuildWeaponList();
     gameLoop();
   }
@@ -588,7 +615,7 @@
     const keepRocket = hasRocket;
     const keepGrenade = hasGrenade;
     const keepIce = hasIce;
-    const keepHoming = hasHoming, keepRing = ringStartCoins, keepBoom = hasBoomerang, keepShip = shipStartCoins;
+    const keepHoming = hasHoming, keepRing = ringStartCoins, keepBoom = hasBoomerang, keepShip = shipStartCoins, keepWind = hasWind, keepUr = uranusStartCoins;
     const keepShop = JSON.parse(JSON.stringify(shopItems));
     const keepDist = maxDistance;
     const keepCoins = coinsCollected;
@@ -601,7 +628,7 @@
     hasRocket = keepRocket;
     hasGrenade = keepGrenade;
     hasIce = keepIce;
-    hasHoming = keepHoming; ringStartCoins = keepRing; hasBoomerang = keepBoom; shipStartCoins = keepShip;
+    hasHoming = keepHoming; ringStartCoins = keepRing; hasBoomerang = keepBoom; shipStartCoins = keepShip; hasWind = keepWind; uranusStartCoins = keepUr;
     shopItems = keepShop;
     maxDistance = keepDist;
     coinsCollected = keepCoins;
@@ -619,6 +646,7 @@
     if (hasIce) availableWeapons.push("ice");
     if (hasHoming) availableWeapons.push("homing");
     if (hasBoomerang) availableWeapons.push("boomerang");
+    if (hasWind) availableWeapons.push("wind");
     if (currentWeapon >= availableWeapons.length) currentWeapon = 0;
   }
 
@@ -630,12 +658,12 @@
 
   function getWeaponName() {
     rebuildWeaponList();
-    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח", homing: "🎯 טיל מונחה", boomerang: "🪃 בומרנג" };
+    const names = { laser: "לייזר", dual: "x2 כפול", triple: "משולש 🔥", rocket: "🚀 רקטה", grenade: "💣 רימון", ice: "❄️ קרח", homing: "🎯 טיל מונחה", boomerang: "🪃 בומרנג", wind: "🌪️ תותח רוח" };
     return names[availableWeapons[currentWeapon]] || "לייזר";
   }
 
   // Where the gun's barrel ends, relative to the alien's position
-  const GUN_LEN = { laser: 28, dual: 30, triple: 28, rocket: 36, grenade: 30, ice: 34, homing: 32, boomerang: 24 };
+  const GUN_LEN = { laser: 28, dual: 30, triple: 28, rocket: 36, grenade: 30, ice: 34, homing: 32, boomerang: 24, wind: 32 };
   const GUN_SCALE = 1.3, GUN_HAND = 12; // gun is drawn at the hand, 12px in front of the body
   function currentWeaponKey() { rebuildWeaponList(); return availableWeapons[currentWeapon] || "laser"; }
   function muzzleOf(p) {
@@ -665,6 +693,9 @@
     } else if (wep === "grenade") {
       if (FLY()) lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -1.5, grenade: true, grav: 0.06, life: 0 });
       else lasers.push({ x: m.x, y: m.y, dir, vx: 8 * dir, vy: -6, grenade: true, grav: 0.15 });
+    } else if (wep === "wind") {
+      // Wind cannon — a big gust that passes through enemies and pushes them back
+      lasers.push({ x: m.x, y: m.y, dir, vy: 0, wind: true, hits: [], t: 0 });
     } else if (wep === "boomerang") {
       // Boomerang — flies out, passes through enemies and comes back (max 2 in the air)
       if (lasers.filter(l => l.boom && l.owner === p).length >= 2) { p.flash = 0; return; }
@@ -681,7 +712,7 @@
     }
   }
 
-  const ALL_WEAPONS = ["laser", "dual", "triple", "rocket", "grenade", "ice", "homing", "boomerang"];
+  const ALL_WEAPONS = ["laser", "dual", "triple", "rocket", "grenade", "ice", "homing", "boomerang", "wind"];
   // Keyboard
   window.addEventListener("keydown", e => {
     if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)) e.preventDefault();
@@ -693,8 +724,8 @@
       gamePaused = !gamePaused;
       if (!gamePaused) gameLoop();
     }
-    // Number keys 1-8 for weapon selection (Roblox style)
-    if (state === "playing" && e.key >= "1" && e.key <= "8") {
+    // Number keys 1-9 for weapon selection (Roblox style)
+    if (state === "playing" && e.key >= "1" && e.key <= "9") {
       rebuildWeaponList();
       const allWeapons = ALL_WEAPONS;
       const wantedWeapon = allWeapons[parseInt(e.key) - 1];
@@ -1030,6 +1061,13 @@
         ctx.fillText("!דוידי טס לאורנוס 🩵", GW/2, GH/2 + 20);
         ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
         ctx.fillText("כוכב שמסתובב על הצד — לפעמים הכל מתהפך!", GW/2, GH/2 + 48);
+      } else if (level === 9) {
+        ctx.fillText("LEVEL 9", GW/2, GH/2 - 20);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 20px 'Fredoka', sans-serif";
+        ctx.fillText("!דוידי נוחת על נפטון 🔵", GW/2, GH/2 + 20);
+        ctx.fillStyle = "#7dd3fc"; ctx.font = "600 16px 'Fredoka', sans-serif";
+        ctx.fillText("זהירות — הרצפה חלקה, ונופלים נטיפי קרח!", GW/2, GH/2 + 48);
       }
     }
   }
@@ -1066,6 +1104,15 @@
       ctx.shadowBlur = 0;
       ctx.fillStyle = "#ecfeff";
       ctx.beginPath(); ctx.moveTo(22, -4); ctx.lineTo(28, 0); ctx.lineTo(22, 1); ctx.closePath(); ctx.fill();
+    } else if (wep === "wind") {
+      // Wind cannon — blue-grey body with a wide bell mouth
+      dR(-4, -6, 24, 12, "#475569", 4);
+      dR(-4, -6, 24, 4, "#94a3b8", 3);
+      ctx.fillStyle = "#0ea5e9";
+      ctx.beginPath(); ctx.moveTo(18, -5); ctx.lineTo(32, -12); ctx.lineTo(32, 12); ctx.lineTo(18, 5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#e0f2fe"; dR(29, -10, 3, 20, "#e0f2fe", 1);
+      dR(-2, 4, 6, 9, "#374151", 2);
+      dC(6, 0, 3, "#7dd3fc");
     } else if (wep === "boomerang") {
       // Holding a wooden boomerang, ready to throw
       ctx.save(); ctx.translate(10, -2); ctx.rotate(-0.35);
@@ -1111,7 +1158,7 @@
     // Muzzle flash right after a shot
     if (flash > 0) {
       const L = GUN_LEN[wep] || 30;
-      const col = { laser: "#bfff00", dual: "#ff99cc", triple: "#fdba74", rocket: "#fbbf24", grenade: "#86efac", ice: "#a5f3fc", homing: "#fb7185", boomerang: "#fcd34d" }[wep] || "#fde047";
+      const col = { laser: "#bfff00", dual: "#ff99cc", triple: "#fdba74", rocket: "#fbbf24", grenade: "#86efac", ice: "#a5f3fc", homing: "#fb7185", boomerang: "#fcd34d", wind: "#e0f2fe" }[wep] || "#fde047";
       const r = 4 + flash * 1.4;
       dC(L, 0, r, col, 0.85);
       dC(L, 0, r * 0.5, "#ffffff", 0.9);
@@ -1249,9 +1296,9 @@
     rebuildWeaponList();
     const { slotW, slotH, gap, startX, sy } = hotbarGeom();
     const allWeapons = ALL_WEAPONS;
-    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️", homing: "🎯", boomerang: "🪃" };
-    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח", homing: "מונחה", boomerang: "בומרנג" };
-    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2", homing: "#e11d48", boomerang: "#b45309" };
+    const icons = { laser: "🔫", dual: "⚡", triple: "🔥", rocket: "🚀", grenade: "💣", ice: "❄️", homing: "🎯", boomerang: "🪃", wind: "🌪️" };
+    const names = { laser: "לייזר", dual: "כפול", triple: "משולש", rocket: "רקטה", grenade: "רימון", ice: "קרח", homing: "מונחה", boomerang: "בומרנג", wind: "רוח" };
+    const colors = { laser: "#22c55e", dual: "#7c3aed", triple: "#f97316", rocket: "#dc2626", grenade: "#166534", ice: "#0891b2", homing: "#e11d48", boomerang: "#b45309", wind: "#0ea5e9" };
 
     for (let i = 0; i < allWeapons.length; i++) {
       const wx = startX + i * (slotW + gap);
@@ -1321,7 +1368,7 @@
     ctx.restore();
   }
   function hotbarGeom() {
-    const slotW = isMobile ? 47 : 58, slotH = 52, gap = isMobile ? 4 : 7, n = ALL_WEAPONS.length; // narrower on phones so the touch buttons don't cover it
+    const slotW = isMobile ? 42 : 58, slotH = 52, gap = isMobile ? 3 : 7, n = ALL_WEAPONS.length; // narrower on phones so the touch buttons don't cover it
     const totalW = n * slotW + (n - 1) * gap;
     return { slotW, slotH, gap, startX: GW / 2 - totalW / 2, sy: GH - slotH - 6 };
   }
@@ -1534,7 +1581,7 @@
   }
 
   function drawLevelIndicator() {
-    const icons = ["🌳","🌙","👾","🚀","🔴","🪐","🛸","🩵"];
+    const icons = ["🌳","🌙","👾","🚀","🔴","🪐","🛸","🩵","🔵"];
     const LY = player2 ? 56 : 0;
     hudPanel(12, 68 + LY, 132, 38, 19);
     ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -2275,6 +2322,164 @@
     dC(x + Math.cos(sp) * 22, dy + Math.sin(sp) * 18, 2, "#fde68a", 0.8);
   }
 
+  // ===== NEPTUNE (end of level 8 + level 9) =====
+  function neptuneBall(x, y, r) {
+    const b = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+    b.addColorStop(0, "#93c5fd"); b.addColorStop(0.45, "#3b82f6"); b.addColorStop(1, "#1e3a8a");
+    ctx.fillStyle = b; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+    [-0.45, -0.1, 0.3, 0.6].forEach((k, i) => { ctx.fillStyle = i % 2 ? "rgba(191,219,254,0.18)" : "rgba(30,58,138,0.25)"; ctx.fillRect(x - r, y + k * r, 2 * r, r * 0.09); });
+    dE(x - r * 0.25, y + r * 0.15, r * 0.2, r * 0.11, "rgba(15,23,80,0.65)"); // the Great Dark Spot
+    dE(x - r * 0.1, y + r * 0.3, r * 0.12, r * 0.04, "rgba(255,255,255,0.45)");
+    ctx.restore();
+  }
+  // Neptune grows bigger and bigger while the ship flies to it
+  function drawNeptuneApproach(t) {
+    const e = t * t;
+    const r = 40 + e * 700, x = GW * 0.85 - e * GW * 0.35, y = GH / 2;
+    ctx.save();
+    const glow = ctx.createRadialGradient(x, y, r * 0.9, x, y, r * 1.35);
+    glow.addColorStop(0, "rgba(96,165,250,0.35)"); glow.addColorStop(1, "rgba(96,165,250,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, r * 1.35, 0, Math.PI * 2); ctx.fill();
+    neptuneBall(x, y, r);
+    if (t > 0.85) { ctx.fillStyle = `rgba(30,64,175,${(t - 0.85) / 0.15})`; ctx.fillRect(0, 0, GW, GH); }
+    ctx.restore();
+  }
+  let neptuneLayer = null, neptuneLayerW = 0;
+  function buildNeptuneLayer() {
+    const c = document.createElement("canvas"); c.width = GW; c.height = GH;
+    const real = ctx; ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 0, GH);
+    g.addColorStop(0, "#030a2e"); g.addColorStop(0.45, "#0b2a8a"); g.addColorStop(1, "#2563eb");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, GW, GH);
+    for (let i = 0; i < 70; i++) dC((i * 131.7) % GW, (i * 37.3) % 150, ((i * 11) % 3) * 0.5 + 0.5, "#ffffff", 0.3 + ((i * 7) % 5) / 10);
+    // cloud bands blowing across the sky
+    [{ y: 175, h: 16, a: 0.1 }, { y: 215, h: 10, a: 0.14 }, { y: 255, h: 22, a: 0.08 }, { y: 300, h: 12, a: 0.12 }].forEach(b => {
+      ctx.fillStyle = `rgba(191,219,254,${b.a})`;
+      ctx.beginPath(); ctx.ellipse(GW / 2, b.y, GW * 0.7, b.h, 0, 0, Math.PI * 2); ctx.fill();
+    });
+    // the Great Dark Spot — a giant storm far away
+    const sx = GW * 0.68, sy = 185;
+    dE(sx, sy, 120, 58, "rgba(8,18,70,0.55)");
+    dE(sx - 10, sy + 4, 80, 36, "rgba(5,12,50,0.5)");
+    dE(sx + 40, sy + 42, 70, 12, "rgba(255,255,255,0.35)");
+    // Triton, Neptune's moon
+    dC(GW * 0.33, 120, 26, "#fbcfe8", 0.85); dC(GW * 0.33 - 7, 113, 18, "#fdf2f8", 0.5);
+    dC(GW * 0.33 + 8, 128, 5, "rgba(190,24,93,0.25)");
+    ctx = real;
+    neptuneLayer = c; neptuneLayerW = GW;
+  }
+  function drawNeptuneSky() {
+    if (!neptuneLayer || neptuneLayerW !== GW) buildNeptuneLayer();
+    ctx.drawImage(neptuneLayer, 0, 0);
+    // the storm swirls slowly
+    const sx = GW * 0.68, sy = 185;
+    ctx.save(); ctx.strokeStyle = "rgba(147,197,253,0.25)"; ctx.lineWidth = 3;
+    for (let k = 0; k < 3; k++) {
+      const a = frame * 0.01 + k * 2.1;
+      ctx.beginPath(); ctx.ellipse(sx, sy, 100 - k * 26, 48 - k * 12, 0, a, a + 1.6); ctx.stroke();
+    }
+    ctx.restore();
+    // distant ice mountains (slow parallax)
+    [{ o: 80, w: 220, h: 120 }, { o: 420, w: 280, h: 160 }, { o: 760, w: 200, h: 110 }].forEach(m => {
+      const mx = wrapX(m.o, 0.25);
+      [mx, mx - GW, mx + GW].forEach(x => {
+        if (x < -m.w || x > GW + m.w) return;
+        ctx.fillStyle = "#1e40af";
+        ctx.beginPath(); ctx.moveTo(x - m.w / 2, GROUND_Y + 30); ctx.lineTo(x, GROUND_Y + 30 - m.h); ctx.lineTo(x + m.w / 2, GROUND_Y + 30); ctx.fill();
+        ctx.fillStyle = "#dbeafe";
+        ctx.beginPath(); ctx.moveTo(x - m.w * 0.12, GROUND_Y + 30 - m.h * 0.76); ctx.lineTo(x, GROUND_Y + 30 - m.h); ctx.lineTo(x + m.w * 0.12, GROUND_Y + 30 - m.h * 0.76); ctx.fill();
+      });
+    });
+  }
+  function drawNeptuneGround() {
+    const g = ctx.createLinearGradient(0, GROUND_Y + 28, 0, GH);
+    g.addColorStop(0, "#e0f2fe"); g.addColorStop(0.25, "#7dd3fc"); g.addColorStop(1, "#1d4ed8");
+    ctx.fillStyle = g; ctx.fillRect(0, GROUND_Y + 28, GW, GH - GROUND_Y);
+    dR(0, GROUND_Y + 28, GW, 4, "#ffffff", 0);
+    // shiny reflections slide by — it's slippery!
+    ctx.save(); ctx.globalAlpha = 0.55; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    [40, 190, 330, 520, 690, 860].forEach((o, i) => {
+      const x = wrapX(o * 1.3, 1);
+      ctx.beginPath(); ctx.moveTo(x, GROUND_Y + 48 + (i % 3) * 14); ctx.lineTo(x + 40 + (i % 2) * 30, GROUND_Y + 40 + (i % 3) * 14); ctx.stroke();
+    });
+    ctx.restore();
+  }
+  function drawIcicle(ic) {
+    const x = ic.x - cameraX;
+    if (x < -40 || x > GW + 40) return;
+    // shadow on the ice warns where it will land
+    const near = ic.warn > 0 ? 1 - ic.warn / 60 : Math.min(1, 0.6 + ic.y / GROUND_Y * 0.4);
+    ctx.save(); ctx.globalAlpha = 0.25 + near * 0.35;
+    dE(x, GROUND_Y + 34, 10 + near * 14, 4 + near * 3, "#0c1a5c");
+    ctx.restore();
+    const shake = ic.warn > 0 ? Math.sin(frame * 0.8) * 2 : 0;
+    const y = ic.warn > 0 ? 8 : ic.y;
+    ctx.save();
+    ctx.shadowColor = "#bae6fd"; ctx.shadowBlur = 8;
+    const gr = ctx.createLinearGradient(x, y - 14, x, y + ic.len);
+    gr.addColorStop(0, "#ffffff"); gr.addColorStop(1, "#7dd3fc");
+    ctx.fillStyle = gr;
+    ctx.beginPath(); ctx.moveTo(x - 9 + shake, y - 14); ctx.lineTo(x + 9 + shake, y - 14); ctx.lineTo(x + shake, y + ic.len); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    if (ic.warn > 0) { ctx.save(); ctx.fillStyle = "#fde047"; ctx.font = "700 18px sans-serif"; ctx.textAlign = "center"; ctx.fillText("!", x + 16, 40); ctx.restore(); }
+  }
+  function drawDiamondTrail(x, y) {
+    for (let k = 1; k <= 3; k++) dC(x + Math.sin(frame * 0.2 + k) * 4, y - k * 10, 2.4 - k * 0.5, "#e0f2fe", 0.8 - k * 0.2);
+  }
+  function drawWindStreaks() {
+    const a = Math.min(1, Math.abs(windForce) / 2);
+    if (a < 0.05) return;
+    const d = windForce > 0 ? 1 : -1;
+    ctx.save(); ctx.strokeStyle = `rgba(255,255,255,${0.5 * a})`; ctx.lineWidth = 2; ctx.lineCap = "round";
+    for (let i = 0; i < 18; i++) {
+      const y = 60 + ((i * 53) % (GROUND_Y - 40));
+      const x = (((i * 97 + frame * 14 * d) % (GW + 200)) + GW + 200) % (GW + 200) - 100;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 30 * d, y - 6, x + 70 * d, y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawNeptuneEnemy(x, y, v) {
+    // frosty blue alien with a little swirl of wind on its head
+    dL(x - 6, y + 14, x - 9, y + 26, "#1e3a8a", 4); dL(x + 6, y + 14, x + 9, y + 26, "#1e3a8a", 4);
+    dE(x, y, 14, 16, "#2563eb", "#1e3a8a", 2.5);
+    dE(x, y - 20, 15, 13, "#3b82f6", "#1e3a8a", 2.5);
+    dE(x, y + 2, 8, 9, "#93c5fd");
+    ctx.save(); ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 2.5;
+    const a = frame * 0.15 + v;
+    ctx.beginPath(); ctx.arc(x, y - 38, 7, a, a + 4.2); ctx.stroke();
+    ctx.restore();
+    dE(x - 6, y - 21, 4.5, 5, "#fde047"); dE(x + 6, y - 21, 4.5, 5, "#fde047");
+    dC(x - 6, y - 20, 2, "#1e1e1e"); dC(x + 6, y - 20, 2, "#1e1e1e");
+    dL(x - 11, y - 28, x - 3, y - 25, "#1e3a8a", 2); dL(x + 11, y - 28, x + 3, y - 25, "#1e3a8a", 2);
+    ctx.beginPath(); ctx.moveTo(x - 5, y - 11); ctx.quadraticCurveTo(x, y - 14, x + 5, y - 11);
+    ctx.strokeStyle = "#1e3a8a"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  function drawWindBlast(x, y, dir, t) {
+    const grow = 1 + t * 0.03;
+    ctx.save(); ctx.lineCap = "round";
+    ctx.shadowColor = "#7dd3fc"; ctx.shadowBlur = 10;
+    for (let k = 0; k < 3; k++) {
+      ctx.strokeStyle = k === 1 ? "rgba(255,255,255,0.9)" : "rgba(125,211,252,0.85)";
+      ctx.lineWidth = 4 - k;
+      const cx = x - dir * k * 14;
+      ctx.beginPath(); ctx.ellipse(cx, y, 10 * grow, (22 - k * 4) * grow, 0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, dir > 0 ? Math.PI / 2 : Math.PI * 1.5); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawWindPickup(x, y) {
+    const dy = y + Math.sin(frame * 0.06) * 5;
+    ctx.shadowColor = "#7dd3fc"; ctx.shadowBlur = 14;
+    dR(x - 15, dy - 15, 30, 30, "#0c4a6e", 7);
+    dR(x - 12, dy - 12, 24, 24, "#0ea5e9", 5);
+    ctx.shadowBlur = 0;
+    ctx.font = "18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("🌪️", x, dy + 1);
+    ctx.textBaseline = "alphabetic";
+    const sp = (frame * 0.12) % (Math.PI * 2);
+    dC(x + Math.cos(sp) * 22, dy + Math.sin(sp) * 18, 2, "#ffffff", 0.8);
+  }
+
   // Meteor drawing
   function drawMeteor(x, y, size) {
     ctx.shadowColor = "#ff6600"; ctx.shadowBlur = 10;
@@ -2742,8 +2947,19 @@
     const baseSpd = shopItems.speedBoost.bought ? MOVE_SPEED * 1.4 : MOVE_SPEED;
     const baseAir = shopItems.speedBoost.bought ? AIR_MOVE_SPEED * 1.3 : AIR_MOVE_SPEED;
     const spd = p.ground ? baseSpd : baseAir;
-    if (c.left) { p.x -= spd; p.right = false; }
-    if (c.right) { p.x += spd; p.right = true; }
+    if (level === 9) {
+      // Neptune ice: you speed up slowly and keep sliding when you let go
+      const acc = p.ground ? 0.3 : 0.4, maxV = p.ground ? baseSpd * 1.15 : baseAir;
+      p.vx = p.vx || 0;
+      if (c.left) { p.vx -= acc; p.right = false; }
+      if (c.right) { p.vx += acc; p.right = true; }
+      if (Math.abs(p.vx) > maxV) p.vx *= 0.96;
+      if (!c.left && !c.right) p.vx *= p.ground ? 0.978 : 0.992;
+      p.x += p.vx + windForce;
+    } else {
+      if (c.left) { p.x -= spd; p.right = false; }
+      if (c.right) { p.x += spd; p.right = true; }
+    }
     const baseJump = level === 6 ? -13.2 : JUMP_FORCE;
     const jf = shopItems.superJump.bought ? baseJump * 1.25 : baseJump;
     if (c.jump && p.ground) { p.vy = jf; p.ground = false; }
@@ -2873,6 +3089,11 @@
         const hsx = l.x - cameraX;
         return l.life > 0 && hsx > -60 && hsx < GW + 60 && l.y > -40 && l.y < GH + 40;
       }
+      if (l.wind) {
+        l.t++; l.x += 9 * l.dir; if (FLY()) l.x += SHIP_SCROLL;
+        const wsx = l.x - cameraX;
+        return l.t < 48 && wsx > -60 && wsx < GW + 60;
+      }
       if (l.boom) {
         l.t++; l.rot += 0.45;
         const o = l.owner;
@@ -2929,9 +3150,9 @@
     if (timeStopTimer <= 0) spawnTimer++;
     if (FLY()) {
       // Space: UFOs come from ahead, asteroids drift by
-      if (spawnTimer >= 150 && !levelTransition && !mothership && !portal) { spawnTimer = 0; spawnSpaceFoe(cameraX + GW + 50); }
+      if (spawnTimer >= 150 && !levelTransition && !mothership && !portal && !neptuneT) { spawnTimer = 0; spawnSpaceFoe(cameraX + GW + 50); }
       if (timeStopTimer <= 0) rockTimer++;
-      if (rockTimer >= 200 && !levelTransition && !mothership && !portal) { rockTimer = 0; spawnRock(cameraX + GW + 50); }
+      if (rockTimer >= 200 && !levelTransition && !mothership && !portal && !neptuneT) { rockTimer = 0; spawnRock(cameraX + GW + 50); }
     } else if (spawnTimer >= spawnRate * 1.4 && !finalBossActive) {
       spawnTimer = 0;
       const fromR = Math.random() > 0.5;
@@ -2954,7 +3175,7 @@
     while (nextEnemyX < cameraX + GW + 60) {
       if (!finalBossActive && !levelTransition) {
         const ex = Math.max(nextEnemyX, cameraX + GW + 40);
-        if (FLY()) { if (!mothership && !portal) spawnSpaceFoe(ex); nextEnemyX += 650 + Math.random() * 300; continue; }
+        if (FLY()) { if (!mothership && !portal && !neptuneT) spawnSpaceFoe(ex); nextEnemyX += 650 + Math.random() * 300; continue; }
         const espd = -(0.9 + Math.random() * 0.8 + Math.min(level * 0.15, 0.6));
         enemies.push({ x: ex, y: GROUND_Y - 4, speed: espd, ci: Math.floor(Math.random()*3), v: Math.floor(Math.random()*2) });
       }
@@ -3098,7 +3319,7 @@
       lasers = lasers.filter(l => {
         if (!finalBoss) return true;
         if (Math.abs(l.x - finalBoss.x) < 45 && Math.abs(l.y - finalBoss.y) < 55) {
-          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom) ? 2 : 1;
+          const dmg = l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom || l.wind) ? 2 : 1;
           finalBoss.hp -= dmg; addPower(3);
           explosions.push({ x: finalBoss.x - cameraX + (Math.random()-0.5)*30, y: finalBoss.y - 20 + (Math.random()-0.5)*30, sf: frame });
           if (finalBoss.hp <= 0) {
@@ -3216,7 +3437,7 @@
       lasers = lasers.filter(l => {
         if (!mothership) return true;
         if (Math.abs(l.x - ms.x) < 112 && Math.abs(l.y - ms.y) < 46) {
-          ms.hp -= l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom) ? 2 : 1;
+          ms.hp -= l.rocket ? 5 : l.grenade ? 3 : l.homing ? 3 : (l.ice || l.boom || l.wind) ? 2 : 1;
           ms.hitT = 6; addPower(3);
           explosions.push({ x: l.x - cameraX, y: l.y, sf: frame });
           if (ms.hp <= 0) {
@@ -3237,6 +3458,65 @@
       if (portal.x < cameraX + 120) portal.x = cameraX + GW * 0.85; // never left behind
       if (touchWho(portal.x, portal.y, 60, 75)) goUranus();
     }
+    // ===== End of level 8: Neptune appears and the ship flies to it =====
+    if (level === 8 && !neptuneT && !levelTransition && coinsCollected >= uranusStartCoins + URANUS_COINS) {
+      neptuneT = 1; flipTarget = 0; flipTimer = 99999;
+      toast("🔵 !רואים את נפטון — טסים אליו", "#93c5fd");
+    }
+    if (neptuneT) {
+      neptuneT++;
+      if (neptuneT > NEPTUNE_FLY - 120) activePlayers().forEach(pl => { pl.y += (GH / 2 - pl.y) * 0.04; }); // gliding in
+      if (neptuneT >= NEPTUNE_FLY) goNeptune();
+    }
+    // ===== Level 9: Neptune =====
+    if (level === 9 && !levelTransition) {
+      // icicles: a shadow warns where one will fall
+      icicleTimer++;
+      if (icicleTimer >= 115) {
+        icicleTimer = 0;
+        const aim = Math.random() < 0.3 ? leader.x + (leader.vx || 0) * 30 + (Math.random() - 0.5) * 120 : cameraX + 180 + Math.random() * (GW - 260);
+        icicles.push({ x: aim, y: -30, vy: 0, warn: 60, len: 30 + Math.random() * 18 });
+      }
+      // diamond rain — sparkly diamonds float down
+      diamondTimer++;
+      if (diamondTimer >= 140) {
+        diamondTimer = 0;
+        coins.push({ x: cameraX + 220 + Math.random() * (GW - 280), y: -20, type: "gem", val: 5, fall: true });
+      }
+      // wind storms push Davidi around
+      // windTarget: 0 = calm, -1/+1 = blowing that way. A warning comes 1.5 seconds before.
+      windTimer--;
+      if (windTimer === 90 && windTarget === 0) {
+        windDirNext = Math.random() < 0.7 ? -1 : 1;
+        toast(windDirNext < 0 ? "💨 ⬅ !סופת רוח" : "💨 ➡ !סופת רוח", "#e0f2fe");
+      }
+      if (windTimer <= 0) {
+        if (windTarget === 0) { windTarget = windDirNext; windTimer = 260; }          // gust ~4 seconds
+        else { windTarget = 0; windTimer = 900 + Math.floor(Math.random() * 400); }   // calm 15-22 seconds
+      }
+      windForce += (windTarget * 2 - windForce) * 0.03;
+      if (windTarget === 0 && Math.abs(windForce) < 0.02) windForce = 0;
+      if (!hasWind && windPickups.length < 1 && frame % 300 === 0) windPickups.push({ x: cameraX + GW + 40, y: GROUND_Y - 50 });
+    }
+    if (level === 9) {
+      icicles = icicles.filter(ic => {
+        if (timeStopTimer > 0) return true;
+        if (ic.warn > 0) { ic.warn--; return true; }
+        ic.vy += 0.45; ic.y += ic.vy;
+        const who = touchWho(ic.x, ic.y, 20, 34);
+        if (who && hurtPlayer(who)) { explosions.push({ x: ic.x - cameraX, y: ic.y, sf: frame }); return false; }
+        if (ic.y >= GROUND_Y + 20) { explosions.push({ x: ic.x - cameraX, y: GROUND_Y + 25, sf: frame }); return false; }
+        return ic.x > cameraX - 100;
+      });
+      coins.forEach(cn => { if (cn.fall) { cn.y += 1.7; if (cn.y >= GROUND_Y - 22) { cn.y = GROUND_Y - 22; cn.fall = false; } } });
+    } else if (windForce) windForce = 0;
+    windPickups = windPickups.filter(wp => {
+      if (touchWho(wp.x, wp.y, 30, 40)) {
+        hasWind = true; rebuildWeaponList(); currentWeapon = availableWeapons.indexOf("wind");
+        toast("🌪️ !תותח רוח — מעיף אויבים אחורה", "#7dd3fc"); return false;
+      }
+      return wp.x > cameraX - 200;
+    });
     // ===== Level 8: Uranus =====
     if (level === 8) {
       // rings standing upright — fly through them for a bonus
@@ -3370,10 +3650,10 @@
       enemies = enemies.filter(e => {
         const hitDist = e.boss ? 30 : e.rock ? e.size + 6 : e.ufo ? 32 : 24;
         const hitDistY = e.boss ? 50 : e.rock ? e.size + 6 : 30;
-        if ((l.ice || l.boom) && l.hits.includes(e)) return true;
+        if ((l.ice || l.boom || l.wind) && l.hits.includes(e)) return true;
         if (Math.abs(l.x - e.x) < hitDist && Math.abs(l.y - e.y) < hitDistY) {
           hit = true;
-          if (l.ice || l.boom) l.hits.push(e);
+          if (l.ice || l.boom || l.wind) l.hits.push(e);
           if (e.boss) {
             // Rocket kills boss instantly
             if (l.rocket) {
@@ -3382,7 +3662,8 @@
               return false; // boss dead
             }
             // Normal/powered laser: reduce HP (ice hits harder)
-            e.hp -= (l.ice || l.boom) ? 2 : 1;
+            e.hp -= (l.ice || l.boom || l.wind) ? 2 : 1;
+            if (l.wind) e.x += 90 * l.dir; // pushed back by the gust
             if (e.hp <= 0) {
               score += 10; addPower(20);
               explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true });
@@ -3392,7 +3673,7 @@
             return true;
           } else if (e.hp > 1) {
             // Big asteroid — needs two hits (strong weapons break it at once)
-            e.hp -= (l.rocket || l.homing || l.ice || l.grenade || l.boom) ? 2 : 1;
+            e.hp -= (l.rocket || l.homing || l.ice || l.grenade || l.boom || l.wind) ? 2 : 1;
             explosions.push({ x: e.x - cameraX, y: e.y, sf: frame });
             if (e.hp <= 0) { score += 8; addPower(8); explosions.push({ x: e.x - cameraX, y: e.y, sf: frame, big: true }); return false; }
             return true;
@@ -3405,7 +3686,7 @@
         }
         return true;
       });
-      return (l.ice || l.boom) ? true : !hit;
+      return (l.ice || l.boom || l.wind) ? true : !hit;
     });
 
     // Player-coin — check against player center body
@@ -3496,8 +3777,11 @@
       drawHills();
       TREE_DEFS.forEach(t => drawTree(wrapX(t.o, 0.7), t.v));
       drawGround();
+    } else if (level === 9) {
+      drawNeptuneSky(); drawNeptuneGround();
     } else if (level === 8) {
       drawUranusSky();
+      if (neptuneT) drawNeptuneApproach(neptuneT / NEPTUNE_FLY);
     } else if (level === 7) {
       drawWarpSky();
     } else if (level === 6) {
@@ -3516,12 +3800,15 @@
         if (level === 6) { if (pl.bar) drawCrystalBar(sx, pl.y, pl.w); else drawIcePlatform(sx, pl.y, pl.w); }
         else if (level === 5) drawMarsPlatform(sx, pl.y, pl.w);
         else if (level === 4) drawSpacePlatform(sx, pl.y, pl.w);
+        else if (level === 9) drawIcePlatform(sx, pl.y, pl.w);
         else if (level >= 2) drawMoonPlatform(sx, pl.y, pl.w);
         else drawPlatformCloud(sx, pl.y, pl.w);
       }
     });
     if (level === 8) gates.forEach(g => { const sx = g.x - cameraX; if (sx > -60 && sx < GW + 60) drawGate(sx, g.y, g.h, g.done, false); });
-    coins.forEach(c => drawCoin(c.x - cameraX, c.y, c.type));
+    if (parkedShip && level === 9) { const sx = parkedShip.x - cameraX; if (sx > -120 && sx < GW + 120) drawShip(sx, parkedShip.y, null, 0, true); }
+    coins.forEach(c => { if (c.fall) drawDiamondTrail(c.x - cameraX, c.y); drawCoin(c.x - cameraX, c.y, c.type); });
+    if (level === 9) icicles.forEach(ic => drawIcicle(ic));
     powerups.forEach(pw => { const sx=pw.x-cameraX; if(sx>-40&&sx<GW+40) drawPowerup(sx, pw.y, pw.bobPhase); });
     buddyAliens.forEach(ba => { const sx=ba.x-cameraX; if(sx>-40&&sx<GW+40) drawBuddyPickup(sx, ba.y); });
     rocketPickups.forEach(rp => { const sx=rp.x-cameraX; if(sx>-40&&sx<GW+40) drawRocketPickup(sx, rp.y); });
@@ -3532,6 +3819,7 @@
     potions.forEach(po => { const sx = po.x - cameraX; if (sx > -40 && sx < GW + 40) drawPotion(sx, po.y); });
     boomerangPickups.forEach(bp => { const sx = bp.x - cameraX; if (sx > -40 && sx < GW + 40) drawBoomerangPickup(sx, bp.y); });
     if (portal) drawPortal(portal.x - cameraX, portal.y);
+    windPickups.forEach(wp => { const sx = wp.x - cameraX; if (sx > -40 && sx < GW + 40) drawWindPickup(sx, wp.y); });
     homingPickups.forEach(hp => { const sx=hp.x-cameraX; if(sx>-40&&sx<GW+40) drawHomingPickup(sx, hp.y); });
     icePickups.forEach(ip => { const sx=ip.x-cameraX; if(sx>-40&&sx<GW+40) drawIcePickup(sx, ip.y); });
     grenadePickups.forEach(gp => { const sx=gp.x-cameraX; if(sx>-40&&sx<GW+40) drawGrenadePickup(sx, gp.y); });
@@ -3543,6 +3831,7 @@
       if (e.boss) drawBossAlien(sx, e.y, e.hp);
       else if (e.ufo) drawUFO(sx, e.y);
       else if (e.rock) drawAsteroid(sx, e.y, e.size, e.rot, e.hp);
+      else if (level === 9) drawNeptuneEnemy(sx, e.y, e.v);
       else if (level === 6) drawIceEnemy(sx, e.y, e.v);
       else if (level === 5) drawMarsEnemy(sx, e.y, e.v);
       else if (level === 4) drawSpaceEnemy(sx, e.y, e.v);
@@ -3553,7 +3842,8 @@
     enemyProjectiles.forEach(ep => { const sx=ep.x-cameraX; drawEnemyProjectile(sx, ep.y); });
     lasers.forEach(l => {
       const sx = l.x - cameraX;
-      if (l.boom) drawBoomerang(sx, l.y, l.rot);
+      if (l.wind) drawWindBlast(sx, l.y, l.dir, l.t);
+      else if (l.boom) drawBoomerang(sx, l.y, l.rot);
       else if (l.homing) drawHomingMissile(sx, l.y, l.vx, l.vy);
       else if (l.rocket) drawRocket(sx, l.y, l.dir);
       else if (l.grenade) drawGrenadeProjectile(sx, l.y, l.dir);
@@ -3574,6 +3864,7 @@
     // Final boss
     if (finalBossActive && finalBoss) drawFinalBoss(finalBoss);
     if (level === 8) gates.forEach(g => { const sx = g.x - cameraX; if (sx > -60 && sx < GW + 60) drawGate(sx, g.y, g.h, g.done, true); });
+    if (level === 9) drawWindStreaks();
     ctx.restore(); // end of the (possibly flipped) world
     if (mothership) drawMotherHP(mothership);
     drawTimeFreeze();
